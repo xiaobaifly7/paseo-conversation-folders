@@ -260,4 +260,6 @@ test('in Explorer on a tablet the search box and list buttons sit under the list
  const children = panel.nodes().find(n => n.type === 'View' && Array.isArray(n.props.children) && n.props.children[0] === scroll(panel)).props.children;
  assert.ok(searchIn(panel, children[1]), 'search follows the list');
  assert.equal(panel.find('New folder').props.style.width, 40, 'touch-size buttons');
+ panel.find('New folder').props.onPress(); panel.render();
+ assert.ok(panel.walk(children[1]).some(n => n.props.accessibilityLabel === 'Folder name') && !panel.walk(scroll(panel)).some(n => n.props.accessibilityLabel === 'Folder name'), 'the folder name box opens beside the button, not at the top of a scrolled list');
 });
