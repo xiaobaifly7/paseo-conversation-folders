@@ -1,8 +1,8 @@
 import { defineTranslations, useTranslation } from '@getpaseo/plugin/client';
 
 export const messages = defineTranslations({ resources: {
-  en: { viewTitle: 'Conversation folders', viewDescription: 'Projects and folders with their conversations listed below' },
-  'zh-CN': { viewTitle: '对话文件夹', viewDescription: '按项目和文件夹竖排列出对话' },
+  en: { viewTitle: 'Conversation folders', viewDescription: 'Projects and folders with their conversations listed below', panelTitle: 'Conversations' },
+  'zh-CN': { viewTitle: '对话文件夹', viewDescription: '按项目和文件夹竖排列出对话', panelTitle: '对话' },
 } });
 
 // English source text is the key, so untranslated strings fall back to English unchanged.
@@ -21,6 +21,7 @@ const zh: Record<string, string> = {
   'Add conversations to this folder': '向此文件夹添加对话', 'Empty': '暂无对话', 'No projects': '没有项目', 'No connected servers': '没有已连接的服务器',
   'Group by': '分组', 'Custom folders': '自定义文件夹', 'Server': '服务器', 'Project': '项目', 'Server / Project': '服务器 / 项目',
   'Sort by': '排序', 'Last activity': '最近活动', 'Creation time': '创建时间', 'Title': '标题', 'Custom order': '自定义顺序',
+  'List side': '列表位置', 'Left': '左侧', 'Right · one hand': '右侧（单手）',
   'Ascending': '升序', 'Descending': '降序', 'Titles': '标题显示', 'Single line': '单行', 'Multiline': '多行', 'Display': '显示',
   'Server labels': '服务器名称', 'Conversation counts': '对话数量', 'Loading color': '运行动画颜色', 'Loading · {0}': '运行动画 · {0}',
   'Spinner': '转圈', 'Orbit': '轨道', 'Pulse': '脉冲', 'Three dots': '三个点', 'Wave bars': '波浪条',
