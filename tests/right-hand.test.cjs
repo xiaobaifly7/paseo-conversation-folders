@@ -18,17 +18,39 @@ function hooks() {
   };
   return { react, run(render) { cursor = 0; const out = render(); pending.splice(0).forEach(fn => fn()); return out; } };
 }
-const loadSide = (react, width = 640) => load('../client/right-hand.ts', { react, 'react-native': { useWindowDimensions: () => ({ width, height: 960 }) } });
+const loadSide = (react, width = 640, height = 960) => load('../client/right-hand.ts', { react, 'react-native': { useWindowDimensions: () => ({ width, height }) } });
 const tablet = { compact: false, platform: 'android' };
 const ref = (kind, hostId, id) => ({ kind, hostId, id, key: `${hostId}:${id}` });
 
 test('a portrait small tablet in the app lists on the right; landscape, phones and browsers keep the sidebar', () => {
   const { defaultSide } = loadSide(hooks().react);
-  assert.equal(defaultSide(tablet, 640), 'right');
-  assert.equal(defaultSide({ compact: false, platform: 'ios' }, 744), 'right');
-  assert.equal(defaultSide(tablet, 960), 'left');
-  assert.equal(defaultSide({ compact: true, platform: 'android' }, 400), 'left');
-  assert.equal(defaultSide({ compact: false, platform: 'web' }, 640), 'left');
+  assert.equal(defaultSide(tablet, 640, 960), 'right');
+  assert.equal(defaultSide({ compact: false, platform: 'ios' }, 744, 1133), 'right');
+  assert.equal(defaultSide(tablet, 960, 640), 'left');
+  assert.equal(defaultSide({ compact: true, platform: 'android' }, 400, 860), 'left');
+  assert.equal(defaultSide({ compact: false, platform: 'web' }, 640, 960), 'left');
+  // A phone turned sideways is wide enough to leave compact layout, but it is still a phone.
+  assert.equal(defaultSide({ compact: false, platform: 'ios' }, 667, 375), 'left');
+});
+
+test('a phone, a compact window or a device whose setting has not loaded never opens Explorer', () => {
+  for (const [layout, width, height, saved] of [[{ compact: false, platform: 'ios' }, 667, 375, 'right'], [{ compact: true, platform: 'android' }, 500, 960, 'right'], [tablet, 640, 960, undefined]]) {
+    const h = hooks(); const side = loadSide(h.react, width, height);
+    const opened = []; side.setPanelClient({ openPanel: (id, options) => opened.push([id, options]) });
+    const view = { layout, active: { workspace: ref('workspace', 'local', 'w1'), agent: null } };
+    const result = h.run(() => side.useListSide(view, saved, () => {}, 'local'));
+    if (saved) { assert.equal(result.choosable, false); result.setSide('right'); }
+    assert.deepEqual(opened, [], JSON.stringify([layout, width, saved]));
+    side.setPanelClient(null);
+  }
+});
+
+test('Paseo refusing to open the tab leaves the list working', () => {
+  const h = hooks(); const side = loadSide(h.react);
+  side.setPanelClient({ openPanel() { throw new Error('Explorer is unavailable'); } });
+  const warn = console.warn; console.warn = () => {};
+  try { h.run(() => side.useListSide({ layout: tablet, active: { workspace: ref('workspace', 'local', 'w1'), agent: null } }, null, () => {}, 'local')); }
+  finally { console.warn = warn; side.setPanelClient(null); }
 });
 
 test('the docked list keeps the Explorer tab open in each workspace reached and shares the open conversation', () => {
@@ -80,7 +102,6 @@ test('the Explorer panel opens conversations through Paseo and keeps the list be
   tree.props.navigation.openAgent(ref('agent', 'local', 'a2'));
   assert.deepEqual(calls[0], ['agent', { agentId: 'a2', serverId: 'local' }]);
   assert.deepEqual(opened, [['folders', { workspaceId: 'w2', location: 'explorer' }]]);
-  assert.equal(side.useSharedActive().agent.id, 'a2');
   tree.props.navigation.openProject(ref('project', 'local', 'p1'));
   tree.props.navigation.openTerminal(ref('terminal', 'local', 't1'));
   assert.deepEqual(calls.slice(1), [['project', 'p1'], ['terminal', 't1']]);

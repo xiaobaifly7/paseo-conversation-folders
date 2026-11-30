@@ -14,7 +14,8 @@ interface ViewApi {
   setActiveTab(id: string | null): void;
   titleLines: number | null;
   setTitleLines(lines: number): void;
-  side: 'left' | 'right' | null;
+  /** Undefined until this device's view state has loaded. */
+  side: 'left' | 'right' | null | undefined;
   setSide(side: 'left' | 'right'): void;
   collapsed: boolean;
   toggleCollapseAll(extra?: readonly string[]): void;
@@ -57,7 +58,7 @@ export function ViewStateProvider({ children }: { children: ReactNode }) {
     setActiveTab: id => update(value => ({ ...value, activeTab: id })),
     titleLines: current.titleLines,
     setTitleLines: lines => update(value => ({ ...value, titleLines: lines })),
-    side: current.side ?? null,
+    side: state || settings.status === 'ready' ? current.side ?? null : undefined,
     setSide: side => update(value => ({ ...value, side })),
     collapsed,
     toggleCollapseAll: (extra = []) => {

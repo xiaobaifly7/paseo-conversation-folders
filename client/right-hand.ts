@@ -10,9 +10,14 @@ export type Placement = 'sidebar' | 'explorer';
 let client: Pick<PluginClientContext, 'openPanel'> | null = null;
 export function setPanelClient(next: Pick<PluginClientContext, 'openPanel'> | null) { client = next; }
 
-/** A portrait small tablet fits one sidebar, and the right one sits under the hand that holds it. */
-export function defaultSide(layout: PluginSidebarViewProps['layout'], width: number): Side {
-  return layout.platform !== 'web' && !layout.compact && width < 768 ? 'right' : 'left';
+/** A tablet in the app, not a phone turned sideways (Paseo goes compact below 600 points, so a sideways phone can be wide). */
+export function isTablet(layout: PluginSidebarViewProps['layout'], width: number, height: number) {
+  return layout.platform !== 'web' && !layout.compact && Math.min(width, height) >= 600;
+}
+
+/** Upright, a small tablet fits one sidebar, and the right one sits under the hand that holds it. */
+export function defaultSide(layout: PluginSidebarViewProps['layout'], width: number, height: number): Side {
+  return isTablet(layout, width, height) && width < 768 ? 'right' : 'left';
 }
 
 /**
@@ -20,7 +25,9 @@ export function defaultSide(layout: PluginSidebarViewProps['layout'], width: num
  * Another host's workspace belongs to that host's installation of this plugin.
  */
 export function showOnRight(workspace: { hostId: string; id: string } | null | undefined, ownHost: string | null) {
-  if (client && workspace && workspace.hostId === ownHost) client.openPanel(PANEL_ID, { workspaceId: workspace.id, location: 'explorer' });
+  if (!client || !workspace || workspace.hostId !== ownHost) return;
+  // Paseo throws when the workspace or Explorer is not available yet; the list stays on the left until the next workspace.
+  try { client.openPanel(PANEL_ID, { workspaceId: workspace.id, location: 'explorer' }); } catch (error) { console.warn('conversation-folders: Explorer tab not opened', error); }
 }
 
 // The docked sidebar is told which conversation is open; the Explorer panel is not, so the sidebar shares it.
@@ -36,20 +43,23 @@ const subscribe = (listener: () => void) => { listeners.add(listener); return ()
 export function useSharedActive(): Active { return useSyncExternalStore(subscribe, () => active, () => active); }
 
 /**
- * Which side this device lists conversations on. On the right, the docked sidebar keeps the list open in the Explorer of
- * every workspace the user reaches, by any route, and hands the open conversation to the panel.
+ * Which side this device lists conversations on; `saved` is undefined until the device setting has loaded. On the right,
+ * the docked sidebar keeps the list open in the Explorer of every workspace the user reaches, by any route, and hands
+ * the open conversation to the panel. Only a tablet acts on it: a compact layout shows Explorer as a sheet over the chat.
  */
 export function useListSide(view: PluginSidebarViewProps & { placement?: Placement }, saved: Side | null | undefined, save: (side: Side) => void, ownHost: string | null) {
-  const { width } = useWindowDimensions();
-  const side = saved ?? defaultSide(view.layout, width);
+  const { width, height } = useWindowDimensions();
+  const side = saved ?? defaultSide(view.layout, width, height);
+  // Phones use Paseo's drawer, and desktops can add the tab from Explorer's + menu.
+  const choosable = isTablet(view.layout, width, height);
   const docked = view.placement !== 'explorer';
+  const keepRight = docked && choosable && saved !== undefined && side === 'right';
   useEffect(() => { if (docked) publishActive(view.active); });
   const workspaceKey = view.active.workspace?.key;
-  useEffect(() => { if (docked && side === 'right') showOnRight(view.active.workspace, ownHost); }, [docked, side, workspaceKey, ownHost]);
+  useEffect(() => { if (keepRight) showOnRight(view.active.workspace, ownHost); }, [keepRight, workspaceKey, ownHost]);
   return {
     side,
-    // A tablet in the app chooses; phones use Paseo's drawer, and desktops can add the tab from Explorer's + menu.
-    choosable: view.layout.platform !== 'web' && !view.layout.compact,
-    setSide(next: Side) { save(next); if (next === 'right') showOnRight(view.active.workspace, ownHost); },
+    choosable,
+    setSide(next: Side) { save(next); if (choosable && next === 'right') showOnRight(view.active.workspace, ownHost); },
   };
 }
