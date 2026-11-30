@@ -93,6 +93,7 @@ test('the Explorer panel opens conversations through Paseo and keeps the list be
   const { FoldersPanel } = load('../client/explorer-panel.tsx', {
     '@getpaseo/plugin/client': { usePaseo: () => paseo, useWorkspaces: query => [here].filter(item => query.where({ ref: item })), useAgents: () => [{ key: 'w2', items: [ref('agent', 'local', 'a2')] }] },
     './sidebar': { SidebarWithTabs: 'SidebarWithTabs' }, './right-hand': side, 'react/jsx-runtime': { jsx: (type, props) => ({ type, props }) },
+    'react-native': { useWindowDimensions: () => ({ width: 640, height: 960 }) },
   });
   const navigation = { openAgent: input => calls.push(['agent', input]), openWorkspace: input => calls.push(['workspace', input]) };
   side.publishActive({ workspace: null, agent: null });
@@ -106,4 +107,22 @@ test('the Explorer panel opens conversations through Paseo and keeps the list be
   tree.props.navigation.openTerminal(ref('terminal', 'local', 't1'));
   assert.deepEqual(calls.slice(1), [['project', 'p1'], ['terminal', 't1']]);
   side.setPanelClient(null);
+});
+
+test('on a phone or a desktop the Explorer copy opens conversations without reopening Explorer over them', () => {
+  for (const [layout, width, height] of [[{ compact: true, platform: 'ios' }, 390, 844], [{ compact: false, platform: 'web' }, 1440, 900]]) {
+    const h = hooks(); const side = loadSide(h.react);
+    const opened = []; side.setPanelClient({ openPanel: (id, options) => opened.push([id, options]) });
+    const here = ref('workspace', 'local', 'w1'); const calls = [];
+    const { FoldersPanel } = load('../client/explorer-panel.tsx', {
+      '@getpaseo/plugin/client': { usePaseo: () => ({}), useWorkspaces: () => [here], useAgents: () => [{ key: 'w2', items: [ref('agent', 'local', 'a2')] }] },
+      './sidebar': { SidebarWithTabs: 'SidebarWithTabs' }, './right-hand': side, 'react/jsx-runtime': { jsx: (type, props) => ({ type, props }) },
+      'react-native': { useWindowDimensions: () => ({ width, height }) },
+    });
+    const tree = FoldersPanel({ theme: {}, layout, host: { id: 'local', label: 'Desk' }, workspaceId: 'w1', navigation: { openAgent: input => calls.push(input), openWorkspace: input => calls.push(input) } });
+    tree.props.navigation.openAgent(ref('agent', 'local', 'a2'));
+    tree.props.navigation.openWorkspace(ref('workspace', 'local', 'w2'));
+    assert.equal(calls.length, 2); assert.deepEqual(opened, [], JSON.stringify(layout));
+    side.setPanelClient(null);
+  }
 });
