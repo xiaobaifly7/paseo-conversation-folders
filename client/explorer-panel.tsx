@@ -1,7 +1,7 @@
 import type { AgentRef, PluginSidebarViewProps, PluginWorkspacePanelProps, WorkspaceRef } from '@getpaseo/plugin/client';
 import { useAgents, usePaseo, useWorkspaces } from '@getpaseo/plugin/client';
 import { SidebarWithTabs } from './sidebar';
-import { publishActive, showOnRight, useSharedActive } from './right-hand';
+import { showOnRight, useSharedActive } from './right-hand';
 
 /** The folder list in Paseo's Explorer, so a right hand holding a small tablet reaches it. */
 export function FoldersPanel(panel: PluginWorkspacePanelProps) {
@@ -15,7 +15,6 @@ export function FoldersPanel(panel: PluginWorkspacePanelProps) {
   const navigation: PluginSidebarViewProps['navigation'] = {
     openAgent(ref) {
       panel.navigation?.openAgent({ agentId: ref.id, serverId: ref.hostId });
-      publishActive({ workspace: active.workspace, agent: ref });
       const workspaceId = homeOf(ref);
       if (workspaceId) showOnRight({ hostId: ref.hostId, id: workspaceId }, hostId);
     },
