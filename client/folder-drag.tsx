@@ -50,7 +50,7 @@ export function DragFolderRow({ source, children, disabled = false }: { source: 
   return <View ref={ref} accessibilityHint="Drag into a folder, or to its top or bottom edge to reorder" style={{ minWidth: 0, ...(dragging ? { opacity: 0.5 } : {}) }}>{children}</View>;
 }
 /** Row edges reorder; the center nests. Root targets promote back to the top level. */
-export function FolderDropTarget({ hostId, group, root = false, topLevel = true, view, children, activate, insideOnly = false, anyHost = false }: { hostId: string; group?: Group; root?: boolean; topLevel?: boolean; view: PluginSidebarViewProps; children: ReactNode; activate?(): void; insideOnly?: boolean; anyHost?: boolean }) {
+export function FolderDropTarget({ hostId, group, root = false, topLevel = true, view, children, activate, insideOnly = false, anyHost = false, fixed = false }: { hostId: string; group?: Group; root?: boolean; topLevel?: boolean; view: PluginSidebarViewProps; children: ReactNode; activate?(): void; insideOnly?: boolean; anyHost?: boolean; fixed?: boolean }) {
   const context = useContext(Context), ref = useRef<View>(null), pending = useRef(false);
   const activateRef = useRef(activate); activateRef.current = activate;
   const [over, setOver] = useState<'before' | 'after' | 'inside' | null>(null);
@@ -74,6 +74,7 @@ export function FolderDropTarget({ hostId, group, root = false, topLevel = true,
   useEffect(() => touch && context ? touch.register({
     node: ref,
     show: setOver,
+    fixed,
     resolve: (source, y, rect) => {
       if (source.kind !== 'folder') return null;
       const value = source.value, next = placeRef.current(value, y, rect);
@@ -83,7 +84,7 @@ export function FolderDropTarget({ hostId, group, root = false, topLevel = true,
         try { const saved = await context.move(value, next); if (saved) activateRef.current?.(); return saved; } finally { pending.current = false; }
       } };
     },
-  }) : undefined, [touch, context]);
+  }) : undefined, [touch, context, fixed]);
   useEffect(() => {
     const element = ref.current as unknown as Node | null;
     if (Platform.OS !== 'web' || !context || !element?.addEventListener) return;
