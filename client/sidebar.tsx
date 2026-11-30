@@ -23,6 +23,7 @@ import { AutomaticTree, ProjectFolder } from './automatic-tree';
 import { removeGroup, relocateGroup, memberId, memberRef, containsMember, applyAssignments, withProjectMembers } from '../shared/model';
 import { t, useAppLanguage } from './i18n';
 import { ViewStateProvider, useBranchOpen, useViewState } from './view-state';
+import { useListSide, type Placement } from './right-hand';
 import type { ReactNode } from 'react';
 
 // CSS transitions remain local to plugin rows; reduced-motion disables them.
@@ -51,11 +52,11 @@ function ConversationRow({ reference, view, select, moving, detailed, serverLabe
   </View>}</ConversationActions>;
 }
 
-export function SidebarWithTabs(view: PluginSidebarViewProps) {
+export function SidebarWithTabs(view: PluginSidebarViewProps & { placement?: Placement }) {
   useAppLanguage();
   return <ViewStateProvider><SteadyProvider><SidebarTabsView view={view}>{(scope, controls) => <FolderSidebar key={scope?.tab.id || 'all'} {...view} tabScope={scope} tabControls={controls} />}</SidebarTabsView></SteadyProvider></ViewStateProvider>;
 }
-export function FolderSidebar(view: PluginSidebarViewProps & {tabScope?: SidebarTabScope; tabControls?:SidebarTabControls}) {
+export function FolderSidebar(view: PluginSidebarViewProps & {tabScope?: SidebarTabScope; tabControls?:SidebarTabControls; placement?: Placement}) {
   const { tabScope } = view;
   const originalSettings = useSettings(organization);
   const settings = tabScope ? { ...originalSettings, status: 'ready' as const, values: tabScope.tab.organization, revision: tabScope.revision, saving:tabScope.saving, saveError:tabScope.error, save:tabScope.saveOrganization } : originalSettings;
@@ -92,6 +93,7 @@ export function FolderSidebar(view: PluginSidebarViewProps & {tabScope?: Sidebar
   const pending = useRef(false);
   useEffect(() => { let active = true; void readHostContext({}).then(result => { if (active) setOwnerHost(result.hostId); }).catch(error => { if (active) setContextError(String(error)); }); return () => { active = false; }; }, [readHostContext]);
   const viewApi = useViewState();
+  const listSide = useListSide(view, viewApi?.side, side => viewApi?.setSide(side), ownerHost);
   const pinSettings = useSettings(pinnedConversations);
   const pinnedItems = pinSettings.status === 'ready' ? pinSettings.values.items : [];
   const pinnedKeys = new Set(pinnedItems.map(item => pinKey(item.hostId, item.agentId)));
@@ -331,6 +333,7 @@ export function FolderSidebar(view: PluginSidebarViewProps & {tabScope?: Sidebar
     ] },
     { id: 'filter', icon: 'filter', label: t('Status'), value: ({ all: t('All'), running: t('Running'), attention: t('Needs attention'), errors: t('Errors') })[conversationOptions.filter], items: (['all','running','attention','errors'] as const).map(filter => ({ id: filter, icon: ({ all: 'project', running: 'clock', attention: 'alert', errors: 'alert' } as const)[filter], label: ({ all: t('All conversations'), running: t('Running'), attention: t('Needs attention'), errors: t('Errors') })[filter], checked: conversationOptions.filter === filter, onSelect: () => { void option({ filter }); } })) },
     { id: 'titles', icon: 'title', label: t('Titles'), value: detailed ? t('Two lines') : t('Single line'), items: [{ id: 'single', label: t('Single line'), checked: !detailed, onSelect: () => setTitleLines(1) }, { id: 'multiline', label: t('Two lines'), checked: detailed, onSelect: () => setTitleLines(2) }] },
+    ...(listSide.choosable ? [{ id: 'side', icon: 'PanelRight', label: t('List side'), value: listSide.side === 'right' ? t('Right · one hand') : t('Left'), items: (['left', 'right'] as const).map(side => ({ id: side, label: side === 'right' ? t('Right · one hand') : t('Left'), checked: listSide.side === side, onSelect: () => listSide.setSide(side) })) }] : []),
     { id: 'display', icon: 'settings', label: t('Display'), items: [
       ...(multiHost ? [{ id: 'labels', label: t('Server labels'), checked: options.showServer, onSelect: () => { void option({ showServer: !options.showServer }); } },
       { id: 'tabs', label: t('Server tabs'), checked: options.showTabs, onSelect: () => { void option({ showTabs: !options.showTabs }); setPickedHost(null); } }] : []),
