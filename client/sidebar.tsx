@@ -56,8 +56,8 @@ export function SidebarWithTabs(view: PluginSidebarViewProps & { placement?: Pla
   useAppLanguage();
   return <ViewStateProvider><SteadyProvider><SidebarTabsView view={view}>{(scope, controls) => <FolderSidebar key={scope?.tab.id || 'all'} {...view} tabScope={scope} tabControls={controls} />}</SidebarTabsView></SteadyProvider></ViewStateProvider>;
 }
-export function FolderSidebar(input: PluginSidebarViewProps & {tabScope?: SidebarTabScope; tabControls?:SidebarTabControls; placement?: Placement}) {
-  const { tabScope } = input;
+export function FolderSidebar(view: PluginSidebarViewProps & {tabScope?: SidebarTabScope; tabControls?:SidebarTabControls; placement?: Placement}) {
+  const { tabScope } = view;
   const originalSettings = useSettings(organization);
   const settings = tabScope ? { ...originalSettings, status: 'ready' as const, values: tabScope.tab.organization, revision: tabScope.revision, saving:tabScope.saving, saveError:tabScope.error, save:tabScope.saveOrganization } : originalSettings;
   const preferences = useSettings(displayPreferences);
@@ -93,8 +93,7 @@ export function FolderSidebar(input: PluginSidebarViewProps & {tabScope?: Sideba
   const pending = useRef(false);
   useEffect(() => { let active = true; void readHostContext({}).then(result => { if (active) setOwnerHost(result.hostId); }).catch(error => { if (active) setContextError(String(error)); }); return () => { active = false; }; }, [readHostContext]);
   const viewApi = useViewState();
-  const listSide = useListSide(input, viewApi?.side, side => viewApi?.setSide(side), ownerHost);
-  const view = listSide.wrap ? { ...input, navigation: listSide.wrap(input.navigation) } : input;
+  const listSide = useListSide(view, viewApi?.side, side => viewApi?.setSide(side), ownerHost);
   const pinSettings = useSettings(pinnedConversations);
   const pinnedItems = pinSettings.status === 'ready' ? pinSettings.values.items : [];
   const pinnedKeys = new Set(pinnedItems.map(item => pinKey(item.hostId, item.agentId)));
