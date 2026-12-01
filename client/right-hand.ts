@@ -10,6 +10,10 @@ export type Placement = 'sidebar' | 'explorer';
 let client: Pick<PluginClientContext, 'openPanel'> | null = null;
 export function setPanelClient(next: Pick<PluginClientContext, 'openPanel'> | null) { client = next; }
 
+// In-memory follow state; pauses when the user navigates from the docked left list (reachable only while Explorer is closed on a 640pt tablet).
+let following = true;
+export function resumeFollowing() { following = true; }
+
 /** A tablet in the app, not a phone turned sideways (Paseo goes compact below 600 points, so a sideways phone can be wide). */
 export function isTablet(layout: PluginSidebarViewProps['layout'], width: number, height: number) {
   return layout.platform !== 'web' && !layout.compact && Math.min(width, height) >= 600;
@@ -56,10 +60,22 @@ export function useListSide(view: PluginSidebarViewProps & { placement?: Placeme
   const keepRight = docked && choosable && saved !== undefined && side === 'right';
   useEffect(() => { if (docked) publishActive(view.active); });
   const workspaceKey = view.active.workspace?.key;
-  useEffect(() => { if (keepRight) showOnRight(view.active.workspace, ownHost); }, [keepRight, workspaceKey, ownHost]);
+  useEffect(() => { if (keepRight && following) showOnRight(view.active.workspace, ownHost); }, [keepRight, workspaceKey, ownHost]);
   return {
     side,
     choosable,
-    setSide(next: Side) { save(next); if (choosable && next === 'right') showOnRight(view.active.workspace, ownHost); },
+    setSide(next: Side) {
+      if (next === 'right') following = true;
+      save(next);
+      if (choosable && next === 'right') showOnRight(view.active.workspace, ownHost);
+    },
+    wrap(navigation: PluginSidebarViewProps['navigation']): PluginSidebarViewProps['navigation'] {
+      if (!docked || !choosable || side !== 'right') return navigation;
+      return {
+        ...navigation,
+        openAgent(ref) { following = false; navigation.openAgent(ref); },
+        openWorkspace(ref) { following = false; navigation.openWorkspace(ref); },
+      };
+    },
   };
 }
