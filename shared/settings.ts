@@ -53,8 +53,6 @@ export const viewState = defineSettings({
     showAll: z.array(z.string()).default([]),
     activeTab: z.string().nullable().default(null),
     titleLines: z.number().int().min(1).max(2).nullable().default(null),
-    // Where this device lists conversations: Paseo's sidebar, or a tab of its Explorer on the right. Null picks by layout.
-    side: z.enum(['left', 'right']).nullable().default(null),
   }),
 });
 

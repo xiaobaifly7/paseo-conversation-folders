@@ -18,8 +18,6 @@ export interface TouchTarget {
   node: { current: unknown };
   resolve(source: TouchSource, y: number, rect: Rect): TouchDrop | null;
   show(position: TouchPosition | null): void;
-  /** Outside the scrolling list: auto-scroll leaves it in place, and list rows hidden behind it never match. */
-  fixed?: boolean;
 }
 interface ScrollHandle { node: { current: { scrollTo?(options: { y: number; animated: boolean }): void } | null }; metrics: { current: { offset: number; content: number } }; setLocked(locked: boolean): void }
 export interface TouchDragEngine {
@@ -98,8 +96,7 @@ export function createEngine(root: { current: unknown }, setGhost: (ghost: { lab
   const hover = () => {
     if (!lift?.dragging) return;
     let next: typeof current = null;
-    const overList = !viewport || (lastY >= viewport.top && lastY < viewport.top + viewport.height);
-    for (const entry of underFinger(entries.filter(entry => overList || entry.target.fixed), lastY)) {
+    for (const entry of underFinger(entries, lastY)) {
       const drop = entry.target.resolve(lift.source, lastY, entry.rect);
       if (drop) { next = { target: entry.target, drop }; break; }
     }
@@ -116,7 +113,7 @@ export function createEngine(root: { current: unknown }, setGhost: (ghost: { lab
     if (!delta) return;
     handle.node.current?.scrollTo?.({ y: next, animated: false });
     metrics.offset = next;
-    entries = entries.map(entry => entry.target.fixed ? entry : { ...entry, rect: { ...entry.rect, top: entry.rect.top - delta } });
+    entries = entries.map(entry => ({ ...entry, rect: { ...entry.rect, top: entry.rect.top - delta } }));
     hover();
   };
   const stopScroll = () => { speed = 0; if (timer) clearInterval(timer); timer = undefined; };
