@@ -19,6 +19,12 @@ function hooks() {
   return { react, run(render) { cursor = 0; const out = render(); pending.splice(0).forEach(fn => fn()); return out; } };
 }
 const loadSide = (react, width = 640, height = 960) => load('../client/right-hand.ts', { react, 'react-native': { useWindowDimensions: () => ({ width, height }) } });
+const loadPanel = (side, { width = 640, height = 960, paseo = {}, workspaces = () => [], agents = () => [] } = {}) => load('../client/explorer-panel.tsx', {
+  '@getpaseo/plugin/client': { usePaseo: () => paseo, useWorkspaces: workspaces, useAgents: agents },
+  './sidebar': { SidebarWithTabs: 'SidebarWithTabs' }, './right-hand': side, 'react/jsx-runtime': { jsx: (type, props) => ({ type, props }) },
+  'react-native': { View: 'View', useWindowDimensions: () => ({ width, height }) },
+}).FoldersPanel;
+const sidebarOf = tree => tree.type === 'View' ? tree.props.children : tree;
 const tablet = { compact: false, platform: 'android' };
 const ref = (kind, hostId, id) => ({ kind, hostId, id, key: `${hostId}:${id}` });
 
@@ -90,39 +96,161 @@ test('the Explorer panel opens conversations through Paseo and keeps the list be
   const calls = [];
   const paseo = { projects: { ref: project => ({ open: () => calls.push(['project', project.id]) }) }, terminals: { ref: terminal => ({ focus: () => calls.push(['terminal', terminal.id]) }) } };
   const here = ref('workspace', 'local', 'w1');
-  const { FoldersPanel } = load('../client/explorer-panel.tsx', {
-    '@getpaseo/plugin/client': { usePaseo: () => paseo, useWorkspaces: query => [here].filter(item => query.where({ ref: item })), useAgents: () => [{ key: 'w2', items: [ref('agent', 'local', 'a2')] }] },
-    './sidebar': { SidebarWithTabs: 'SidebarWithTabs' }, './right-hand': side, 'react/jsx-runtime': { jsx: (type, props) => ({ type, props }) },
-    'react-native': { useWindowDimensions: () => ({ width: 640, height: 960 }) },
+  const FoldersPanel = loadPanel(side, {
+    paseo,
+    workspaces: query => [here].filter(item => query.where({ ref: item })),
+    agents: () => [{ key: 'w2', items: [ref('agent', 'local', 'a2')] }],
   });
   const navigation = { openAgent: input => calls.push(['agent', input]), openWorkspace: input => calls.push(['workspace', input]) };
   side.publishActive({ workspace: null, agent: null });
   const tree = FoldersPanel({ theme: {}, layout: tablet, host: { id: 'local', label: 'Desk' }, workspaceId: 'w1', navigation });
-  assert.equal(tree.props.placement, 'explorer');
-  assert.equal(tree.props.active.workspace, here, 'with no docked list, the panel marks its own workspace');
-  tree.props.navigation.openAgent(ref('agent', 'local', 'a2'));
+  const sidebar = sidebarOf(tree);
+  assert.equal(sidebar.props.placement, 'explorer');
+  assert.equal(sidebar.props.active.workspace, here, 'with no docked list, the panel marks its own workspace');
+  sidebar.props.navigation.openAgent(ref('agent', 'local', 'a2'));
   assert.deepEqual(calls[0], ['agent', { agentId: 'a2', serverId: 'local' }]);
   assert.deepEqual(opened, [['folders', { workspaceId: 'w2', location: 'explorer' }]]);
-  tree.props.navigation.openProject(ref('project', 'local', 'p1'));
-  tree.props.navigation.openTerminal(ref('terminal', 'local', 't1'));
+  sidebar.props.navigation.openProject(ref('project', 'local', 'p1'));
+  sidebar.props.navigation.openTerminal(ref('terminal', 'local', 't1'));
   assert.deepEqual(calls.slice(1), [['project', 'p1'], ['terminal', 't1']]);
   side.setPanelClient(null);
 });
 
 test('on a phone or a desktop the Explorer copy opens conversations without reopening Explorer over them', () => {
   for (const [layout, width, height] of [[{ compact: true, platform: 'ios' }, 390, 844], [{ compact: false, platform: 'web' }, 1440, 900]]) {
-    const h = hooks(); const side = loadSide(h.react);
+    const h = hooks(); const side = loadSide(h.react, width, height);
     const opened = []; side.setPanelClient({ openPanel: (id, options) => opened.push([id, options]) });
     const here = ref('workspace', 'local', 'w1'); const calls = [];
-    const { FoldersPanel } = load('../client/explorer-panel.tsx', {
-      '@getpaseo/plugin/client': { usePaseo: () => ({}), useWorkspaces: () => [here], useAgents: () => [{ key: 'w2', items: [ref('agent', 'local', 'a2')] }] },
-      './sidebar': { SidebarWithTabs: 'SidebarWithTabs' }, './right-hand': side, 'react/jsx-runtime': { jsx: (type, props) => ({ type, props }) },
-      'react-native': { useWindowDimensions: () => ({ width, height }) },
+    const FoldersPanel = loadPanel(side, {
+      width, height,
+      workspaces: () => [here],
+      agents: () => [{ key: 'w2', items: [ref('agent', 'local', 'a2')] }],
     });
+    const navCalls = [];
+    const rawNav = { openAgent: r => navCalls.push(r.id), openWorkspace: r => navCalls.push(r.id), openTerminal() {}, openProject() {} };
+    const docked = h.run(() => side.useListSide({ layout, active: { workspace: here, agent: null } }, 'right', () => {}, 'local'));
+    const wrapped = docked.wrap ? docked.wrap(rawNav) : rawNav;
+    assert.equal(wrapped, rawNav, 'compact and web layouts leave navigation unwrapped');
     const tree = FoldersPanel({ theme: {}, layout, host: { id: 'local', label: 'Desk' }, workspaceId: 'w1', navigation: { openAgent: input => calls.push(input), openWorkspace: input => calls.push(input) } });
-    tree.props.navigation.openAgent(ref('agent', 'local', 'a2'));
-    tree.props.navigation.openWorkspace(ref('workspace', 'local', 'w2'));
+    tree.props.onLayout?.({ nativeEvent: { layout: { width: 280, height: 800 } } });
+    const sidebar = sidebarOf(tree);
+    sidebar.props.navigation.openAgent(ref('agent', 'local', 'a2'));
+    sidebar.props.navigation.openWorkspace(ref('workspace', 'local', 'w2'));
     assert.equal(calls.length, 2); assert.deepEqual(opened, [], JSON.stringify(layout));
     side.setPanelClient(null);
   }
+});
+
+test('navigating from the docked left list pauses Explorer auto-opening across subsequent workspace switches', () => {
+  const h = hooks(); const side = loadSide(h.react);
+  const opened = []; side.setPanelClient({ openPanel: (id, options) => opened.push([id, options]) });
+  const saves = [];
+  const navigated = [];
+  const rawNav = {
+    openAgent: target => navigated.push(['agent', target.id]),
+    openWorkspace: target => navigated.push(['workspace', target.id]),
+    openTerminal() {},
+    openProject() {},
+  };
+  let view = { layout: tablet, active: { workspace: ref('workspace', 'local', 'w1'), agent: ref('agent', 'local', 'a1') } };
+  const use = () => side.useListSide(view, null, value => saves.push(value), 'local');
+
+  // Initial workspace opens Explorer.
+  const first = h.run(use);
+  assert.deepEqual(opened, [['folders', { workspaceId: 'w1', location: 'explorer' }]]);
+
+  // User closed Explorer (revealing the docked left list) and tapped a conversation in w2.
+  const nav = first.wrap ? first.wrap(rawNav) : rawNav;
+  nav.openAgent(ref('agent', 'local', 'a2'));
+  assert.deepEqual(navigated, [['agent', 'a2']]);
+  view = { ...view, active: { workspace: ref('workspace', 'local', 'w2'), agent: ref('agent', 'local', 'a2') } };
+  h.run(use);
+  assert.equal(opened.length, 1, 'opening a conversation from the left list must not reopen Explorer');
+  assert.deepEqual(saves, [], 'pausing stays in memory and does not overwrite the saved side setting');
+
+  // Later workspace change (e.g. notification or next unread) also stays paused.
+  view = { ...view, active: { workspace: ref('workspace', 'local', 'w3'), agent: null } };
+  h.run(use);
+  assert.equal(opened.length, 1, 'notification-driven workspace switch must not reopen Explorer while paused');
+  side.setPanelClient(null);
+});
+
+test('showing FoldersPanel via onLayout resumes following on subsequent workspace switches', () => {
+  const h = hooks(); const side = loadSide(h.react);
+  const opened = []; side.setPanelClient({ openPanel: (id, options) => opened.push([id, options]) });
+  const rawNav = { openAgent() {}, openWorkspace() {}, openTerminal() {}, openProject() {} };
+  let view = { layout: tablet, active: { workspace: ref('workspace', 'local', 'w1'), agent: null } };
+  const use = () => side.useListSide(view, 'right', () => {}, 'local');
+
+  const first = h.run(use);
+  assert.equal(opened.length, 1);
+
+  // Pause via docked left list navigation (openWorkspace also pauses).
+  (first.wrap ? first.wrap(rawNav) : rawNav).openWorkspace(ref('workspace', 'local', 'w2'));
+  view = { ...view, active: { workspace: ref('workspace', 'local', 'w2'), agent: null } };
+  h.run(use);
+  assert.equal(opened.length, 1);
+
+  // Zero-size layout does not resume; positive-size layout on a tablet resumes following.
+  const FoldersPanel = loadPanel(side);
+  const tree = FoldersPanel({ theme: {}, layout: tablet, host: { id: 'local', label: 'Desk' }, workspaceId: 'w2', navigation: { openAgent() {}, openWorkspace() {} } });
+  tree.props.onLayout?.({ nativeEvent: { layout: { width: 0, height: 0 } } });
+  view = { ...view, active: { workspace: ref('workspace', 'local', 'w3'), agent: null } };
+  h.run(use);
+  assert.equal(opened.length, 1);
+
+  tree.props.onLayout?.({ nativeEvent: { layout: { width: 280, height: 900 } } });
+  view = { ...view, active: { workspace: ref('workspace', 'local', 'w4'), agent: null } };
+  h.run(use);
+  assert.deepEqual(opened[1], ['folders', { workspaceId: 'w4', location: 'explorer' }]);
+  side.setPanelClient(null);
+});
+
+test('choosing Right in the menu while paused opens Explorer immediately and resumes following', () => {
+  const h = hooks(); const side = loadSide(h.react);
+  const opened = []; side.setPanelClient({ openPanel: (id, options) => opened.push([id, options]) });
+  const saves = [];
+  const rawNav = { openAgent() {}, openWorkspace() {}, openTerminal() {}, openProject() {} };
+  let view = { layout: tablet, active: { workspace: ref('workspace', 'local', 'w1'), agent: null } };
+  const use = () => side.useListSide(view, 'right', value => saves.push(value), 'local');
+
+  const first = h.run(use);
+  (first.wrap ? first.wrap(rawNav) : rawNav).openAgent(ref('agent', 'local', 'a2'));
+  view = { ...view, active: { workspace: ref('workspace', 'local', 'w2'), agent: null } };
+  const second = h.run(use);
+  assert.equal(opened.length, 1);
+
+  second.setSide('right');
+  assert.deepEqual(saves, ['right']);
+  assert.deepEqual(opened[1], ['folders', { workspaceId: 'w2', location: 'explorer' }]);
+
+  view = { ...view, active: { workspace: ref('workspace', 'local', 'w3'), agent: null } };
+  h.run(use);
+  assert.deepEqual(opened[2], ['folders', { workspaceId: 'w3', location: 'explorer' }]);
+  side.setPanelClient(null);
+});
+
+test('tapping a conversation inside FoldersPanel still opens Explorer on the destination workspace even while paused', () => {
+  const h = hooks(); const side = loadSide(h.react);
+  const opened = []; side.setPanelClient({ openPanel: (id, options) => opened.push([id, options]) });
+  const rawNav = { openAgent() {}, openWorkspace() {}, openTerminal() {}, openProject() {} };
+  let view = { layout: tablet, active: { workspace: ref('workspace', 'local', 'w1'), agent: null } };
+  const use = () => side.useListSide(view, 'right', () => {}, 'local');
+
+  const first = h.run(use);
+  (first.wrap ? first.wrap(rawNav) : rawNav).openAgent(ref('agent', 'local', 'a2'));
+  view = { ...view, active: { workspace: ref('workspace', 'local', 'w2'), agent: null } };
+  h.run(use);
+  assert.equal(opened.length, 1);
+
+  const calls = [];
+  const FoldersPanel = loadPanel(side, {
+    workspaces: () => [ref('workspace', 'local', 'w2')],
+    agents: () => [{ key: 'w3', items: [ref('agent', 'local', 'a3')] }],
+  });
+  const tree = FoldersPanel({ theme: {}, layout: tablet, host: { id: 'local', label: 'Desk' }, workspaceId: 'w2', navigation: { openAgent: input => calls.push(input), openWorkspace: input => calls.push(input) } });
+  sidebarOf(tree).props.navigation.openAgent(ref('agent', 'local', 'a3'));
+  assert.deepEqual(calls, [{ agentId: 'a3', serverId: 'local' }]);
+  assert.deepEqual(opened[1], ['folders', { workspaceId: 'w3', location: 'explorer' }]);
+  side.setPanelClient(null);
 });
