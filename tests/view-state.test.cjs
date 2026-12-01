@@ -31,7 +31,7 @@ function harness(stored = { open: {}, showAll: [], activeTab: null }) {
   };
   const mod = load('../client/view-state.tsx', { react, 'react/jsx-runtime': { jsx: (type, props) => ({ type, props }) }, '@getpaseo/plugin/client': { useSettings: () => settings }, '../shared/settings': { viewState: 'view-state' } });
   const render = () => { cursor = 0; tree = mod.ViewStateProvider({ children: null }); pending.splice(0).forEach(fn => fn()); cursor = 0; tree = mod.ViewStateProvider({ children: null }); pending.splice(0).forEach(fn => fn()); return tree.props.value; };
-  return { render, saves, settings, failNext() { saveResult = false; }, reloads: () => reloads };
+  return { render, saves, failNext() { saveResult = false; }, reloads: () => reloads };
 }
 const wait = () => new Promise(resolve => setTimeout(resolve, 350));
 
@@ -67,18 +67,4 @@ test('a rejected save reloads so the next change writes with a fresh revision', 
   api.setOpen('recent', false); h.render();
   await wait();
   assert.equal(h.reloads(), 1);
-});
-
-test("a second copy of the list on this device follows the other copy's saves until it changes something itself", async () => {
-  const h = harness({ open: { a: true }, showAll: [], activeTab: null });
-  let api = h.render();
-  h.settings.values = { open: { a: false }, showAll: [], activeTab: null }; h.settings.revision = '2';
-  api = h.render(); assert.equal(api.isOpen('a', true), false);
-  api.setOpen('b', false); api = h.render();
-  h.settings.values = { open: { c: false }, showAll: [], activeTab: null }; h.settings.revision = '3';
-  api = h.render(); assert.equal(api.isOpen('b', true), false, 'an unsaved change of its own is kept');
-  await wait(); api = h.render();
-  assert.deepEqual(h.saves.at(-1).values.open, { a: false, b: false });
-  h.settings.values = { open: { d: false }, showAll: [], activeTab: null, side: 'right' }; h.settings.revision = '4';
-  api = h.render(); assert.equal(api.isOpen('d', true), false); assert.equal(api.side, 'right');
 });

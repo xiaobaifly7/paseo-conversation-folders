@@ -2,8 +2,8 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import { useSettings } from '@getpaseo/plugin/client';
 import { viewState } from '../shared/settings';
 
-type State = { open: Record<string, boolean>; showAll: string[]; activeTab: string | null; titleLines: number | null; side: 'left' | 'right' | null };
-const empty: State = { open: {}, showAll: [], activeTab: null, titleLines: null, side: null };
+type State = { open: Record<string, boolean>; showAll: string[]; activeTab: string | null; titleLines: number | null };
+const empty: State = { open: {}, showAll: [], activeTab: null, titleLines: null };
 interface ViewApi {
   isOpen(key: string, fallback: boolean): boolean;
   setOpen(key: string, open: boolean): void;
@@ -14,9 +14,6 @@ interface ViewApi {
   setActiveTab(id: string | null): void;
   titleLines: number | null;
   setTitleLines(lines: number): void;
-  /** Undefined until this device's view state has loaded. */
-  side: 'left' | 'right' | null | undefined;
-  setSide(side: 'left' | 'right'): void;
   collapsed: boolean;
   toggleCollapseAll(extra?: readonly string[]): void;
 }
@@ -33,19 +30,15 @@ export function ViewStateProvider({ children }: { children: ReactNode }) {
   const register = useRef((key: string, fallback: boolean) => { branches.current.set(key, fallback); return () => { branches.current.delete(key); }; }).current;
   const dirty = useRef(false);
   useEffect(() => { if (!state && settings.status === 'ready') setState(settings.values); }, [settings.status, state]);
-  // The list can show twice on one device, in the sidebar and in Explorer; the copy the user is not touching follows the other's saves.
-  const revision = settings.status === 'ready' ? settings.revision : null;
-  useEffect(() => { if (state && !dirty.current && settings.status === 'ready') setState(settings.values); }, [revision]);
   useEffect(() => {
     if (!dirty.current || !state) return;
     const timer = setTimeout(() => {
       const current = latest.current;
       // A stale revision (another tab on this device wrote) reloads; the next change writes this state again.
-      if (current.status === 'ready') void current.save(state, current.revision).then(saved => { if (!saved) void current.reload(); else if (latestState.current === state) dirty.current = false; }).catch(() => {});
+      if (current.status === 'ready') void current.save(state, current.revision).then(saved => { if (!saved) void current.reload(); }).catch(() => {});
     }, 300);
     return () => clearTimeout(timer);
   }, [state]);
-  const latestState = useRef(state); latestState.current = state;
   const current = state ?? (settings.status === 'ready' ? settings.values : empty);
   const update = (change: (value: State) => State) => { dirty.current = true; setState(value => change(value ?? current)); };
   const api: ViewApi = {
@@ -58,8 +51,6 @@ export function ViewStateProvider({ children }: { children: ReactNode }) {
     setActiveTab: id => update(value => ({ ...value, activeTab: id })),
     titleLines: current.titleLines,
     setTitleLines: lines => update(value => ({ ...value, titleLines: lines })),
-    side: state || settings.status === 'ready' ? current.side ?? null : undefined,
-    setSide: side => update(value => ({ ...value, side })),
     collapsed,
     toggleCollapseAll: (extra = []) => {
       if (collapsed) update(value => ({ ...value, open: { ...beforeCollapse.current } }));

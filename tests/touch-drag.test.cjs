@@ -12,13 +12,13 @@ const { underFinger, edgeSpeed, createEngine } = mod.exports;
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const node = (top, height) => ({ current: { measure: callback => callback(0, 0, 300, height, 0, top) } });
 
-function setup(list) {
+function setup() {
   const ghosts = [], locks = [], shown = [], commits = [];
   const engine = createEngine(node(0, 800), ghost => ghosts.push(ghost));
-  const target = (name, top, height, accepts = () => true, fixed = false) => {
-    engine.register({ node: node(top, height), fixed, show: position => shown.push([name, position]), resolve: (source, y) => accepts(source) ? { position: y < top + height / 2 ? 'before' : 'after', commit: async () => commits.push([name, source.kind]) } : null });
+  const target = (name, top, height, accepts = () => true) => {
+    engine.register({ node: node(top, height), show: position => shown.push([name, position]), resolve: (source, y) => accepts(source) ? { position: y < top + height / 2 ? 'before' : 'after', commit: async () => commits.push([name, source.kind]) } : null });
   };
-  engine.attachScroll({ node: { current: { scrollTo() {}, ...(list && node(list.top, list.height).current) } }, metrics: { current: { offset: 0, content: 2000 } }, setLocked: locked => locks.push(locked) });
+  engine.attachScroll({ node: { current: { scrollTo() {} } }, metrics: { current: { offset: 0, content: 2000 } }, setLocked: locked => locks.push(locked) });
   return { engine, target, ghosts, locks, shown, commits };
 }
 
@@ -65,30 +65,4 @@ test('a cancelled touch neither drops nor opens the menu, and unlocks scrolling'
   h.engine.touchStart(120); h.engine.lift({ kind: 'conversation', value: { hostId: 'h', agentId: 'a' } }, 'Chat', () => menus++);
   h.engine.touchMove(200); await tick(); h.engine.cancel(); h.engine.touchEnd(); await tick();
   assert.equal(menus, 0); assert.deepEqual(h.commits, []); assert.equal(h.locks.at(-1), false);
-});
-
-test('a bar fixed under the list keeps its place while the list auto-scrolls, and hides the rows behind it', async () => {
-  // The list shows 0-600; the search bar sits under it at 600-660, over rows scrolled out of view.
-  const h = setup({ top: 0, height: 600 });
-  h.target('folder', 0, 2000);
-  h.target('bar', 600, 60, () => true, true);
-  h.engine.touchStart(300); h.engine.lift({ kind: 'folder', value: { hostId: 'h', groupId: 'f' } }, 'Folder');
-  h.engine.touchMove(330); await tick();
-  h.engine.touchMove(630); await tick();
-  assert.deepEqual(h.shown.at(-1), ['bar', 'after'], 'over the bar, only the bar matches');
-  await new Promise(resolve => setTimeout(resolve, 80));
-  // Back over the list's bottom edge after scrolling: the bar must not have moved up under the finger.
-  h.engine.touchMove(590); await tick();
-  h.engine.touchEnd(); await tick();
-  assert.deepEqual(h.commits, [['folder', 'folder']]);
-});
-
-test('releasing below the list drops into no hidden row', async () => {
-  const h = setup({ top: 0, height: 600 });
-  h.target('folder', 0, 2000);
-  h.engine.touchStart(300); h.engine.lift({ kind: 'folder', value: { hostId: 'h', groupId: 'f' } }, 'Folder');
-  h.engine.touchMove(330); await tick();
-  h.engine.touchMove(640); await tick();
-  h.engine.touchEnd(); await tick();
-  assert.deepEqual(h.commits, []);
 });
