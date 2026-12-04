@@ -9,7 +9,7 @@ import { TouchDragProvider, TouchScrollView, useTouchDrag } from './touch-drag';
 import { SteadyProvider, useSteadyList } from './steady';
 import { conversationState, aggregateStates, quietSubtask } from '../shared/status';
 import { ConversationDragProvider, DragConversationRow, ConversationDropTarget, type DragConversation, type ConversationDestination } from './drag-and-drop';
-import { conversationOrder, matchesConversation, defaultConversationOptions, shownTitle, type ConversationOptions } from '../shared/conversations';
+import { createAgentIndexCollector, conversationOrder, matchesConversation, defaultConversationOptions, queryActiveAgents, queryFilteredManualAgents, queryFolderStates, queryHostCounts, queryPinnedAgents, shownTitle, type AgentIndex, type ConversationOptions, type ProjectGroupEntry } from '../shared/conversations';
 import { DropdownMenu, type DropdownAnchor, type DropdownItem } from './dropdown-menu';
 import type { AgentRef, PluginSidebarViewProps } from '@getpaseo/plugin/client';
 import { useAgent, useAgents, useHosts, useSettings, useRpc, useWorkspaces } from '@getpaseo/plugin/client';
@@ -43,15 +43,14 @@ const memoize = memo ?? (<P extends object>(component: (props: P) => ReactNode) 
 const PROJECTS_QUERY = { groupBy: (workspace: any) => ({ key: workspace.project.key, title: workspace.projectDisplayName }) };
 const LABELS_QUERY = { groupBy: (workspace: any) => workspace.labels };
 const BACKGROUND_QUERY = { where: (workspace: any) => workspace.background };
-const ALL_AGENTS_QUERY = { where: (agent: any) => !agent.background };
-const ALERTED_PARENTS_QUERY = { where: (agent: any) => !agent.background && !!agent.parentAgent && ['permission', 'error'].includes(conversationState(agent)), groupBy: (agent: any) => agent.parentAgent!.key };
-const NATIVE_AGENTS_QUERY = { groupBy: (agent: any) => agent.workspace.key };
-const NO_AGENTS_QUERY = { where: () => false };
+const EMPTY_HOSTS: readonly string[] = [];
+const EMPTY_AGENT_REFS: readonly AgentRef[] = [];
+const NO_AGENTS_QUERY = { hosts: EMPTY_HOSTS, where: () => false };
 
 type SubtaskChip = { count: number; open: boolean; alert: boolean; toggle(): void };
 type ConversationRowProps = { drag?: DragConversation; subtasks?: SubtaskChip; nested?: boolean; loadingColor?: string; loadingEffect?: LoadingEffect; reference: AgentRef; view: PluginSidebarViewProps; selected: boolean; ownerHost?: string | null; select(id: string): void; moving: boolean; detailed?: boolean; serverLabel?: string };
 const ConversationRow = memoize(function ConversationRow({ reference, view, selected, ownerHost, select, moving, detailed, serverLabel, loadingEffect, loadingColor, subtasks, nested, drag }: ConversationRowProps) {
-  const agent = useAgent(reference, a => ({ title: a.title, status: a.status, requiresAttention: a.requiresAttention, attentionReason: a.attentionReason, lastActivityAt: a.lastActivityAt }));
+  const agent = useAgent(reference, a => ({ title: a.title, status: a.status, requiresAttention: a.requiresAttention, attentionReason: a.attentionReason }));
   const touch = useTouchDrag();
   if (!agent) return null;
   const c = view.theme.colors;
@@ -164,8 +163,6 @@ export function FolderSidebar(view: PluginSidebarViewProps & {tabScope?: Sidebar
   const [renaming, setRenaming] = useState<string | null>(null);
   const [menu, setMenu] = useState<string | null>(null);
   const [picker, setPicker] = useState<string | null>(null);
-  const [, setActivityTick] = useState(0);
-  useEffect(() => { const timer = setInterval(() => setActivityTick(value => value + 1), 60000); return () => clearInterval(timer); }, []);
   const [search, setSearch] = useState('');
   const readTranscriptSearch = useRpc(transcriptSearch);
   const [fullTextSearch, setFullTextSearch] = useState(false);
@@ -183,18 +180,21 @@ export function FolderSidebar(view: PluginSidebarViewProps & {tabScope?: Sidebar
     const allowedLabels = new Set(labels.filter(label => labelFilter.includes(label.key)).flatMap(label => label.items.map(workspace => workspace.key)));
     return [...new Set(projects.flatMap(project => project.items.map(workspace => workspace.key)))].filter(key => !blockedBackground.has(key) && (!projectFilter.length || allowedProjects.has(key)) && (!labelFilter.length || allowedLabels.has(key)));
   }, [projectFilter, labelFilter, options.showBackground, background, projects, labels]);
-  const allAgents = useAgents(ALL_AGENTS_QUERY);
+  const agentCollector = useMemoRef(() => createAgentIndexCollector(), []);
+  const rawAgentGroups = useAgents(agentCollector.query);
+  const agentIndex = useMemoRef(() => agentCollector.read(rawAgentGroups), [agentCollector, rawAgentGroups]);
+  const steadyAgentIndex = useSteadyList(useMemoRef(() => [agentIndex], [agentIndex]))[0];
+  const allAgents = agentIndex.nonBackgroundRefs as readonly AgentRef[];
   const tabMembers = tabScope?.tab.members;
   // Subtasks nest under a parent that is itself listed; children of hidden parents stay top-level.
   const parents = useMemoRef(() => {
     const allowed = tabMembers ? new Set(tabMembers.map(member => `${member.hostId}:${member.agentId}`)) : null;
-    return new Set(allAgents.filter(agent => !allowed || allowed.has(`${agent.hostId}:${agent.id}`)).map(agent => agent.key));
-  }, [allAgents, tabMembers]);
-  const subtaskGroupsQuery = useMemoRef(() => ({ where: (agent: any) => !agent.background && !!agent.parentAgent, groupBy: (agent: any) => agent.parentAgent!.key, orderBy: latestFirst }), []);
-  const subtaskGroups = useSteadyList(useAgents(subtaskGroupsQuery));
-  const subtaskMap = useMemoRef(() => new Map(subtaskGroups.map(group => [group.key, group.items])), [subtaskGroups]);
-  const alertedParentGroups = useAgents(ALERTED_PARENTS_QUERY);
-  const alertedParents = useMemoRef(() => new Set(alertedParentGroups.map(group => group.key)), [alertedParentGroups]);
+    return new Set(agentIndex.nonBackground.filter(agent => !allowed || allowed.has(agent.memberKey)).map(agent => agent.key));
+  }, [agentIndex, tabMembers]);
+  const subtaskMap = steadyAgentIndex.subtasksByParent as ReadonlyMap<string, readonly AgentRef[]>;
+  const alertedParents = agentIndex.alertedParents;
+  const hostCounts = useMemoRef(() => queryHostCounts(agentIndex, tabMembers), [agentIndex, tabMembers]);
+  const projectsByKey = useMemoRef(() => new Map<string, ProjectGroupEntry>(projects.map(project => [project.key, project])), [projects]);
   const conversationOptions = useMemoRef<ConversationOptions>(() => ({
     parents, pinned: pinnedKeys, ...(tabMembers ? { members: tabMembers } : {}), ...defaultConversationOptions, ...options, search, workspaceKeys, freshFolderId,
   }), [parents, pinnedKeys, tabMembers, options.loadingColor, options.loadingEffect, options.showBackground, options.sortBy, options.sortDirection, options.filter, options.grouping, options.showServer, options.showTabs, options.tabStyle, options.showCounts, options.multilineTitles, search, workspaceKeys, freshFolderId]);
@@ -216,22 +216,15 @@ export function FolderSidebar(view: PluginSidebarViewProps & {tabScope?: Sidebar
   const expand = (id: string) => viewApi?.setOpen(folderKey(id), true);
   const agentsQuery = useMemoRef(() => manualGrouping ? { hosts: onlyHost ? [onlyHost] : [], where: (agent: any) => matchesConversation(agent, conversationOptions), orderBy: conversationOrder(conversationOptions) } : NO_AGENTS_QUERY, [manualGrouping, onlyHost, conversationOptions]);
   const agents = useSteadyList(useAgents(agentsQuery));
-  const nativeAgents = useAgents(NATIVE_AGENTS_QUERY);
-  const stateGroupsQuery = useMemoRef(() => {
-    if (!manualGrouping) return NO_AGENTS_QUERY as any;
-    const allowed = tabMembers ? new Set(tabMembers.map(member => `${member.hostId}:${member.agentId}`)) : null;
-    return { where: (agent: any) => (!allowed || allowed.has(`${agent.hostId}:${agent.id}`)) && !quietSubtask(agent), groupBy: (agent: any) => conversationState(agent) };
-  }, [manualGrouping, tabMembers]);
-  const stateGroups = useAgents(stateGroupsQuery);
-  const filteredAgentsQuery = useMemoRef(() => manualGrouping ? { where: (agent: any) => matchesConversation(agent, conversationOptions), orderBy: conversationOrder(conversationOptions) } : NO_AGENTS_QUERY, [manualGrouping, conversationOptions]);
-  const filteredAgents = useSteadyList(useAgents(filteredAgentsQuery));
+  const filteredAgentsRaw = useMemoRef(() => manualGrouping ? queryFilteredManualAgents(agentIndex, conversationOptions) as readonly AgentRef[] : EMPTY_AGENT_REFS, [manualGrouping, agentIndex, conversationOptions]);
+  const filteredAgents = useSteadyList(filteredAgentsRaw);
   const visible = agents;
   const settingsValues = settings.status === 'ready' ? settings.values : null;
   const extraHostsMap = extraSettings.status === 'ready' ? extraSettings.values.hosts : null;
   const rawHostState = (hostId: string) => hostId === ownerHost ? settingsValues : extraHostsMap ? extraHostsMap[hostId] ?? { mode: 'folders' as const, groups: [], ungroupedOrder: [] } : null;
   const assignments = useMemoRef(() => (settingsValues?.assignments ?? []).filter(assignment => assignment.groupId === null || rawHostState(assignment.folderHostId)?.groups.some(group => group.id === assignment.groupId)), [settingsValues, settingsValues?.assignments, settingsValues?.groups, extraHostsMap, ownerHost]);
   const projectWorkspaceList = useMemoRef(() => projects.map(project => ({ key: project.key, workspaceKeys: project.items.map(workspace => workspace.key) })), [projects]);
-  const flatNativeAgents = useMemoRef(() => nativeAgents.flatMap(bucket => bucket.items.map(ref => ({ ...ref, workspace: { key: bucket.key } }))), [nativeAgents]);
+  const flatNativeAgents = agentIndex.all;
   const hostStateMap = useMemoRef(() => {
     const map = new Map<string, ReturnType<typeof applyAssignments> | null>();
     const ids = new Set<string>([...hosts.map(h => h.serverId), ...(ownerHost ? [ownerHost] : []), ...(targetHost ? [targetHost] : [])]);
@@ -256,7 +249,7 @@ export function FolderSidebar(view: PluginSidebarViewProps & {tabScope?: Sidebar
   const visibleHosts = useMemoRef(() => pickedHost ? hosts.filter(host => host.serverId === pickedHost) : hosts, [hosts, pickedHost]);
   const getPickerTreeRef = useRef<() => ReturnType<typeof currentPickerTree>>(() => []);
   getPickerTreeRef.current = () => {
-    const filteredKeys = manualGrouping ? new Set(filteredAgents.map(agent => agent.key)) : new Set(allAgents.map(agent => agent.key));
+    const filteredKeys = manualGrouping ? new Set(filteredAgents.map(agent => agent.key)) : agentIndex.nonBackgroundKeySet;
     const allowedWs = workspaceKeys ? new Set(workspaceKeys) : null;
     const memberSet = conversationOptions.members ? new Set(conversationOptions.members.map(member => `${member.hostId}:${member.agentId}`)) : null;
     return currentPickerTree({
@@ -264,8 +257,8 @@ export function FolderSidebar(view: PluginSidebarViewProps & {tabScope?: Sidebar
       hosts: visibleHosts,
       targetHost: targetHost!,
       groupsForHost: foldersForHost,
-      projects: projects.filter(project => (!allowedWs || project.items.some(workspace => allowedWs.has(workspace.key))) && (!memberSet || nativeAgents.some(bucket => project.items.some(workspace => workspace.key === bucket.key) && bucket.items.some(agent => memberSet.has(`${agent.hostId}:${agent.id}`))))).flatMap(project => project.items[0] ? [{ key: project.key, title: project.title || 'Project', hostId: project.items[0].hostId, workspaceKeys: project.items.map(workspace => workspace.key) }] : []),
-      agents: flatNativeAgents.filter(ref => filteredKeys.has(ref.key) && (!allowedWs || allowedWs.has(ref.workspace.key)) && (!memberSet || memberSet.has(`${ref.hostId}:${ref.id}`))),
+      projects: projects.filter(project => (!allowedWs || project.items.some(workspace => allowedWs.has(workspace.key))) && (!memberSet || project.items.some(workspace => (agentIndex.byWorkspace.get(workspace.key) ?? []).some(agent => memberSet.has(agent.memberKey))))).flatMap(project => project.items[0] ? [{ key: project.key, title: project.title || 'Project', hostId: project.items[0].hostId, workspaceKeys: project.items.map(workspace => workspace.key) }] : []),
+      agents: flatNativeAgents.filter(ref => filteredKeys.has(ref.key) && (!allowedWs || allowedWs.has(ref.workspace.key)) && (!memberSet || memberSet.has(ref.memberKey))),
     });
   };
   const getPickerTree = useMemoRef(() => () => getPickerTreeRef.current(), []);
@@ -473,7 +466,7 @@ export function FolderSidebar(view: PluginSidebarViewProps & {tabScope?: Sidebar
     <DropdownMenu anchor={optionsAnchor} close={() => setShowOptions(false)} view={view} busy={savingPreferences || view.tabControls?.saving || preferences.status !== 'ready'} error={preferenceError} items={viewMenu} />
     {options.showTabs !== false && multiHost && <ScrollView horizontal showsHorizontalScrollIndicator={false} accessibilityLabel="Server tabs" contentContainerStyle={{ flexDirection: 'row', gap: 2, paddingHorizontal: 4 }} style={{ flexGrow: 0, minWidth: 0 }}>
       {hosts.length > 1 && options.grouping !== 'manual' && <Pressable theme={view.theme} accessibilityRole="tab" accessibilityLabel="All hosts" accessibilityState={{ selected: pickedHost === null }} onPress={() => setPickedHost(null)} style={{ minHeight: view.layout.compact ? 44 : 32, paddingHorizontal: 8, justifyContent: 'center', backgroundColor: pickedHost === null ? c.surface1 : 'transparent' }}><Text style={{ color: c.foregroundMuted, fontSize: 11 }}>All</Text></Pressable>}
-      {hosts.map(host => <Pressable theme={view.theme} key={host.serverId} accessibilityRole="tab" accessibilityLabel={`Select host ${host.label}`} accessibilityState={{ selected: hosts.length === 1 || (options.grouping === 'manual' ? targetHost === host.serverId : pickedHost === host.serverId) }} accessibilityHint={`${allAgents.filter(a => a.hostId === host.serverId && (!tabScope || tabScope.tab.members.some(member => member.hostId === a.hostId && member.agentId === a.id))).length} conversations`} onPress={() => { setPickedHost(host.serverId); setSelected(null); setEditing(false); setDraft(''); setPicker(null); setMenu(null); setRenaming(null); }} style={{ maxWidth: 220, minHeight: view.layout.compact ? 44 : 32, minWidth: 32, flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 8, borderRadius: 5, backgroundColor: hosts.length === 1 || (options.grouping === 'manual' ? targetHost === host.serverId : pickedHost === host.serverId) ? c.surface2 : 'transparent' }}><Text numberOfLines={1} style={{ color: c.foregroundMuted, fontSize: 11, flexShrink: 1 }}>{options.tabStyle === 'number' ? allAgents.filter(a => a.hostId === host.serverId && (!tabScope || tabScope.tab.members.some(member => member.hostId === a.hostId && member.agentId === a.id))).length : options.tabStyle === 'compact' ? host.label.slice(0, 1).toUpperCase() : host.label}{options.tabStyle !== 'number' && options.showCounts ? ` · ${allAgents.filter(a => a.hostId === host.serverId && (!tabScope || tabScope.tab.members.some(member => member.hostId === a.hostId && member.agentId === a.id))).length}` : ''}{host.status === 'offline' || host.status === 'error' ? ' (offline)' : ''}</Text></Pressable>)}
+      {hosts.map(host => { const hostCount = hostCounts.get(host.serverId) ?? 0; return <Pressable theme={view.theme} key={host.serverId} accessibilityRole="tab" accessibilityLabel={`Select host ${host.label}`} accessibilityState={{ selected: hosts.length === 1 || (options.grouping === 'manual' ? targetHost === host.serverId : pickedHost === host.serverId) }} accessibilityHint={`${hostCount} conversations`} onPress={() => { setPickedHost(host.serverId); setSelected(null); setEditing(false); setDraft(''); setPicker(null); setMenu(null); setRenaming(null); }} style={{ maxWidth: 220, minHeight: view.layout.compact ? 44 : 32, minWidth: 32, flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 8, borderRadius: 5, backgroundColor: hosts.length === 1 || (options.grouping === 'manual' ? targetHost === host.serverId : pickedHost === host.serverId) ? c.surface2 : 'transparent' }}><Text numberOfLines={1} style={{ color: c.foregroundMuted, fontSize: 11, flexShrink: 1 }}>{options.tabStyle === 'number' ? hostCount : options.tabStyle === 'compact' ? host.label.slice(0, 1).toUpperCase() : host.label}{options.tabStyle !== 'number' && options.showCounts ? ` · ${hostCount}` : ''}{host.status === 'offline' || host.status === 'error' ? ' (offline)' : ''}</Text></Pressable>; })}
     </ScrollView>}
     <EntryReveal open={editing} height={view.layout.compact ? 52 : 40}>
       <View style={{ marginHorizontal: 8, marginTop: 2, marginBottom: 6, minWidth: 0 }}>
@@ -487,20 +480,20 @@ export function FolderSidebar(view: PluginSidebarViewProps & {tabScope?: Sidebar
     {folderError && <Text accessibilityRole="alert" style={{ marginHorizontal: 8, marginBottom: 6, color: c.statusDanger, fontSize: 11, lineHeight: 16 }}>{folderError}</Text>}
     {sortHint && !folderError && <Text accessibilityRole="alert" style={{ marginHorizontal: 8, marginBottom: 6, color: c.foregroundMuted, fontSize: 11, lineHeight: 16 }}>{t('Lists are sorted automatically, so conversations keep their places. To arrange them by hand, choose View options → Sort by → Custom order.')}</Text>}
     {selected && <Text style={{ color: c.foregroundMuted, fontSize: 12, padding: 8 }}>{t('Choose a folder for the selected conversation')}</Text>}
-    {!search.trim() && <PinnedSection view={view} options={conversationOptions} items={pinnedItems} dense={short} row={reference => <ConversationRow key={`pinned:${reference.key}`} loadingColor={options.loadingColor} loadingEffect={options.loadingEffect} reference={reference} view={view} selected={activeAgentKey === reference.key} ownerHost={ownerHost} moving={false} select={() => {}} detailed={detailed} serverLabel={multiHost ? hosts.find(host => host.serverId === reference.hostId)?.label : undefined} />} />}
-    {!search.trim() && <ActiveSection view={view} options={conversationOptions} dense={short} row={reference => <ConversationRow key={`active:${reference.key}`} loadingColor={options.loadingColor} loadingEffect={options.loadingEffect} reference={reference} view={view} selected={activeAgentKey === reference.key} ownerHost={ownerHost} moving={false} select={() => {}} detailed={detailed} serverLabel={multiHost ? hosts.find(host => host.serverId === reference.hostId)?.label : undefined} />} />}
+    {!search.trim() && <PinnedSection view={view} agentIndex={agentIndex} options={conversationOptions} items={pinnedItems} dense={short} row={reference => <ConversationRow key={`pinned:${reference.key}`} loadingColor={options.loadingColor} loadingEffect={options.loadingEffect} reference={reference} view={view} selected={activeAgentKey === reference.key} ownerHost={ownerHost} moving={false} select={() => {}} detailed={detailed} serverLabel={multiHost ? hosts.find(host => host.serverId === reference.hostId)?.label : undefined} />} />}
+    {!search.trim() && <ActiveSection view={view} agentIndex={agentIndex} options={conversationOptions} dense={short} row={reference => <ConversationRow key={`active:${reference.key}`} loadingColor={options.loadingColor} loadingEffect={options.loadingEffect} reference={reference} view={view} selected={activeAgentKey === reference.key} ownerHost={ownerHost} moving={false} select={() => {}} detailed={detailed} serverLabel={multiHost ? hosts.find(host => host.serverId === reference.hostId)?.label : undefined} />} />}
     <SectionLabel view={view} dense={short} label={({ manual: t('Folders'), project: t('Projects'), server: t('Servers'), 'server-project': t('Servers') })[options.grouping]} />
     <Transition identity={`${options.grouping}:${targetHost}:${options.showTabs}`}>
-    {options.grouping !== 'manual' && <AutomaticTree getPickerTree={getPickerTree} addConversations={addConversations} revision={settings.revision} assignedConversations={assigned} conversationOptions={conversationOptions} unfiledOrder={unfiledOrderForHost} folderAction={folderAction} createFolder={createHostFolder} foldersForHost={foldersForHost} mode={options.grouping} hosts={visibleHosts} view={view} row={conversationRow} />}
+    {options.grouping !== 'manual' && <AutomaticTree getPickerTree={getPickerTree} addConversations={addConversations} revision={settings.revision} assignedConversations={assigned} conversationOptions={conversationOptions} agentIndex={agentIndex} projects={projects} projectsByKey={projectsByKey} unfiledOrder={unfiledOrderForHost} folderAction={folderAction} createFolder={createHostFolder} foldersForHost={foldersForHost} mode={options.grouping} hosts={visibleHosts} view={view} row={conversationRow} />}
     {options.grouping === 'manual' && [...state.groups.filter(g => !g.parentId).flatMap(g => [g, ...(!g.projectKey && isExpanded(g.id) ? state.groups.filter(child => child.parentId === g.id) : [])]), { id: 'ungrouped', name: t('Unfiled'), agentIds: visible.filter(a => !assigned.has(`${a.hostId}:${a.id}`)).map(a => a.id) }].map(group => {
-      if ('projectKey' in group && group.projectKey) return <ProjectFolder key={group.id} group={group} groups={state.groups} hostId={targetHost!} view={view} row={conversationRow} folderAction={folderAction} getPickerTree={getPickerTree} addConversations={addConversations} revision={settings.revision} options={conversationOptions} chooseDestination={selected ? destination => { const source = memberRef(targetHost!, selected); void dropConversation({hostId:source.hostId,agentId:source.agentId}, destination).then(ok => { if(ok) setSelected(null); }); } : undefined} foldersForHost={foldersForHost} />;
+      if ('projectKey' in group && group.projectKey) return <ProjectFolder key={group.id} group={group} groups={state.groups} hostId={targetHost!} view={view} row={conversationRow} folderAction={folderAction} getPickerTree={getPickerTree} addConversations={addConversations} revision={settings.revision} options={conversationOptions} agentIndex={agentIndex} projects={projects} projectsByKey={projectsByKey} chooseDestination={selected ? destination => { const source = memberRef(targetHost!, selected); void dropConversation({hostId:source.hostId,agentId:source.agentId}, destination).then(ok => { if(ok) setSelected(null); }); } : undefined} foldersForHost={foldersForHost} />;
       const displayGroup = displayedState.groups.find(candidate => candidate.id === group.id) ?? group;
       const sourceIds = group.id === 'ungrouped' ? [...new Set([...state.ungroupedOrder, ...group.agentIds])] : group.agentIds;
       const memberAgents = filteredAgents.filter(agent => containsMember(group.agentIds, targetHost!, agent.hostId, agent.id));
       const rows = conversationOptions.sortBy === 'manual' ? sourceIds.flatMap(id => { const member = memberRef(targetHost!, id); return memberAgents.filter(agent => agent.id === member.agentId && agent.hostId === member.hostId); }) : memberAgents;
       const open = isExpanded(group.id);
       const members = [...displayGroup.agentIds, ...displayedState.groups.filter(child => child.parentId === group.id).flatMap(child => child.agentIds)];
-      const folderStatus = aggregateStates(stateGroups.filter(bucket => bucket.items.some(agent => containsMember(members, targetHost!, agent.hostId, agent.id))).map(bucket => bucket.key));
+      const folderStatus = aggregateStates(queryFolderStates(agentIndex, { hostId: targetHost!, memberIds: members, members: tabMembers }));
       return <FolderArrival key={group.id} fresh={group.id === freshFolderId}><View style={{ minWidth: 0, marginLeft: 'parentId' in group && group.parentId ? 12 : 0 }}>
         <FolderDropTarget hostId={targetHost!} group={group.id === 'ungrouped' ? undefined : group} root={group.id === 'ungrouped'} view={view} activate={() => expand(group.id)}><DragFolderRow disabled={group.id === 'ungrouped'} source={{hostId:targetHost!,groupId:group.id}}><ConversationDropTarget destination={{ hostId: targetHost!, groupId: group.id === 'ungrouped' ? null : group.id }} view={view} activate={() => expand(group.id)}><View style={{ ...feedback, flexDirection: 'row', alignItems: 'center', borderRadius: 6 }}>
         <Pressable theme={view.theme} accessibilityRole="button" accessibilityLabel={`Folder ${group.name}`} accessibilityState={{ expanded: open }} onPress={() => { if (selected) void dropConversation((() => {const source=memberRef(targetHost!,selected);return {hostId:source.hostId,agentId:source.agentId};})(),{hostId:targetHost!,groupId:group.id === 'ungrouped' ? null : group.id}).then(ok => { if (ok) setSelected(null); }); else toggle(group.id); }} style={({ pressed }) => ({ minHeight: view.layout.compact ? 44 : 36, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 8, borderRadius: 8, flex: 1, minWidth: 0, backgroundColor: pressed ? c.surface2 : 'transparent', borderWidth: 1, borderColor: 'transparent' })}>
@@ -540,20 +533,12 @@ function SectionLabel({ view, label, open, toggle, dense }: { view: PluginSideba
 }
 
 const EMPTY_PINNED: readonly { hostId: string; agentId: string }[] = [];
-const latestFirst = conversationOrder(defaultConversationOptions);
-const urgency = (state: string) => state === 'permission' || state === 'error' ? 0 : state === 'updated' ? 1 : 2;
 /** What is running, waiting on the user, or finished unread, across every project; quiet subtasks stay with their parent. */
-function ActiveSection({ view, options, row, dense }: { view: PluginSidebarViewProps; options: ConversationOptions; row(reference: AgentRef): ReactNode; dense?: boolean }) {
+function ActiveSection({ view, agentIndex, options, row, dense }: { view: PluginSidebarViewProps; agentIndex: AgentIndex; options: ConversationOptions; row(reference: AgentRef): ReactNode; dense?: boolean }) {
   // Starts folded when its rows already top their lists (latest activity first) or the sidebar is short. An explicit open is remembered.
   const [open, setOpen] = useBranchOpen('active', !(dense || (options.sortBy === 'activity' && options.sortDirection === 'desc')));
-  const activeQuery = useMemoRef(() => {
-    const opts = { ...options, parents: undefined };
-    return {
-      where: (agent: any) => ['running', 'permission', 'error', 'updated'].includes(conversationState(agent)) && !quietSubtask(agent) && matchesConversation(agent, opts),
-      orderBy: (a: any, b: any) => urgency(conversationState(a)) - urgency(conversationState(b)) || latestFirst(a, b),
-    };
-  }, [options]);
-  const active = useSteadyList(useAgents(activeQuery));
+  const activeRaw = useMemoRef(() => queryActiveAgents(agentIndex, options) as readonly AgentRef[], [agentIndex, options]);
+  const active = useSteadyList(activeRaw);
   if (!active.length) return null;
   return <View style={{ minWidth: 0, marginBottom: 6 }}>
     <SectionLabel view={view} dense={dense} label={`${t('In progress')} · ${active.length}`} open={open} toggle={() => setOpen(!open)} />
@@ -562,18 +547,10 @@ function ActiveSection({ view, options, row, dense }: { view: PluginSidebarViewP
 }
 
 /** Pinned conversations, newest pin first, across every project. They leave the lists below until unpinned. */
-function PinnedSection({ view, options, items, row, dense }: { view: PluginSidebarViewProps; options: ConversationOptions; items: readonly { hostId: string; agentId: string }[]; row(reference: AgentRef): ReactNode; dense?: boolean }) {
+function PinnedSection({ view, agentIndex, options, items, row, dense }: { view: PluginSidebarViewProps; agentIndex: AgentIndex; options: ConversationOptions; items: readonly { hostId: string; agentId: string }[]; row(reference: AgentRef): ReactNode; dense?: boolean }) {
   const [open, setOpen] = useBranchOpen('pinned');
-  const pinnedQuery = useMemoRef(() => {
-    if (!items.length) return NO_AGENTS_QUERY;
-    const order = new Map(items.map((item, index) => [pinKey(item.hostId, item.agentId), index]));
-    const opts = { ...options, parents: undefined, pinned: undefined };
-    return {
-      where: (agent: any) => order.has(pinKey(agent.hostId, agent.id)) && matchesConversation(agent, opts),
-      orderBy: (a: any, b: any) => (order.get(pinKey(a.hostId, a.id)) ?? 0) - (order.get(pinKey(b.hostId, b.id)) ?? 0),
-    };
-  }, [items, options]);
-  const pinned = useSteadyList(useAgents(pinnedQuery));
+  const pinnedRaw = useMemoRef(() => queryPinnedAgents(agentIndex, items, options) as readonly AgentRef[], [agentIndex, items, options]);
+  const pinned = useSteadyList(pinnedRaw);
   if (!pinned.length) return null;
   return <View style={{ minWidth: 0, marginBottom: 6 }}>
     <SectionLabel view={view} dense={dense} label={`${t('Pinned')} · ${pinned.length}`} open={open} toggle={() => setOpen(!open)} />

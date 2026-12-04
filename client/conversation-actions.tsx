@@ -3,7 +3,7 @@ import { showConversationTooltip, isSidebarDragging, touchMenu } from './web';
 import { activityTime } from '../shared/activity';
 import { hostContext } from '../shared/host-context';
 import { deleteConversation, renameConversation } from '../shared/conversation-actions';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { View, Text } from 'react-native';
 import { useAgent, useWorkspace, useHosts, usePaseo, useRpc, type AgentRef, type PluginSidebarViewProps } from '@getpaseo/plugin/client';
 import { TextInput, copyText } from '@getpaseo/plugin/client/ui';
@@ -13,6 +13,21 @@ import { t, timeLabel } from './i18n';
 import { usePins } from './pins';
 
 type Dialog = 'rename-agent' | 'rename' | 'labels' | 'archive-agent' | 'archive-workspace' | 'delete-agent';
+
+// One shared minute clock: rows are memoized, so only these small labels re-render to keep "5m"/"3h" current.
+const minuteListeners = new Set<() => void>();
+let minuteNow = Date.now();
+let minuteTimer: ReturnType<typeof setInterval> | null = null;
+function subscribeMinute(listener: () => void) {
+  minuteListeners.add(listener);
+  if (!minuteTimer) { minuteNow = Date.now(); minuteTimer = setInterval(() => { minuteNow = Date.now(); minuteListeners.forEach(notify => notify()); }, 60_000); }
+  return () => { minuteListeners.delete(listener); if (!minuteListeners.size && minuteTimer) { clearInterval(minuteTimer); minuteTimer = null; } };
+}
+function ActivityText({ reference, color }: { reference: AgentRef; color: string }) {
+  const now = useSyncExternalStore(subscribeMinute, () => minuteNow);
+  const activity = useAgent(reference, a => activityTime(a.lastActivityAt, now)) || '';
+  return <Text selectable={false} accessibilityLabel={activity ? `Last activity ${activity}` : undefined} numberOfLines={1} style={{color,fontSize:11,paddingRight:8}}>{timeLabel(activity)}</Text>;
+}
 /** Actions stay attached to the conversation's source host, including mixed-host folders. */
 export function ConversationActions({ reference, view, ownerHost: providedOwnerHost, children }: { reference: AgentRef; view: PluginSidebarViewProps; ownerHost?: string | null; children(openMenu: () => void): ReactNode }) {
   const paseo = usePaseo();
@@ -22,7 +37,7 @@ export function ConversationActions({ reference, view, ownerHost: providedOwnerH
   const [fetchedOwnerHost, setFetchedOwnerHost] = useState<string | null>(null);
   useEffect(() => { if (providedOwnerHost !== undefined) return; let active = true; void readHost({}).then(value => { if(active) setFetchedOwnerHost(value.hostId); }).catch(() => {}); return () => { active = false; }; }, [readHost, providedOwnerHost]);
   const ownerHost = providedOwnerHost !== undefined ? providedOwnerHost : fetchedOwnerHost;
-  const agent = useAgent(reference, a => ({ title: a.title, workspace: a.workspace, lastActivityAt:a.lastActivityAt }));
+  const agent = useAgent(reference, a => ({ title: a.title, workspace: a.workspace }));
   const workspace = useWorkspace(agent?.workspace ?? {kind: 'workspace', key: `${reference.hostId}:missing`, hostId: reference.hostId, id: '__missing__'}, w => ({ name: w.name, title: w.title, directory: w.directory, branch: w.branch, pinned: !!w.pinnedAt, labels: w.labels }));
   const hosts = useHosts();
   const pins = usePins();
@@ -97,7 +112,7 @@ export function ConversationActions({ reference, view, ownerHost: providedOwnerH
       }
     });
   };
-  const time = <Text selectable={false} accessibilityLabel={agent?.lastActivityAt ? `Last activity ${agent.lastActivityAt}` : undefined} numberOfLines={1} style={{color:c.foregroundMuted,fontSize:11,paddingRight:8}}>{timeLabel(activityTime(agent?.lastActivityAt))}</Text>;
+  const time = <ActivityText reference={reference} color={c.foregroundMuted} />;
   const contextEvents = view.layout.platform === 'web' ? {
     onContextMenu: (event: { preventDefault(): void; stopPropagation(): void; clientX: number; clientY: number }) => { event.preventDefault(); event.stopPropagation(); setAnchor({ x:event.clientX, y:event.clientY }); },
     onKeyDown: (event: { key: string; shiftKey: boolean; preventDefault(): void; stopPropagation(): void }) => { if (event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10') { event.preventDefault(); event.stopPropagation(); row.current?.measureInWindow((x,y,width,height) => setAnchor({x:x+width-208,y:y+height})); } },
