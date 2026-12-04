@@ -29,6 +29,19 @@ function MemberChoice({ reference, checked, disabled, view, toggle }: { referenc
     {checked && <Glyph name="check" color={view.theme.colors.foreground} />}
   </FeedbackPressable>;
 }
+function TabMemberList({ memberSearch, memberDraft, setMemberDraft, saving, view }: { memberSearch: string; memberDraft: TabMember[]; setMemberDraft: import('react').Dispatch<import('react').SetStateAction<TabMember[]>>; saving: boolean; view: PluginSidebarViewProps }) {
+  const memberQueryRef = useRef<{ search: string; query: { where(agent: { title: string | null }): boolean; orderBy: 'title' } } | null>(null);
+  if (!memberQueryRef.current || memberQueryRef.current.search !== memberSearch) {
+    const q = memberSearch.trim().toLocaleLowerCase();
+    memberQueryRef.current = {
+      search: memberSearch,
+      query: { where: agent => !q || (agent.title || 'Untitled conversation').toLocaleLowerCase().includes(q), orderBy: 'title' },
+    };
+  }
+  const agents = useAgents(memberQueryRef.current.query);
+  return <View style={{maxHeight:300}}><ScrollView keyboardShouldPersistTaps="handled">{agents.map(reference=><MemberChoice key={reference.key} reference={reference} view={view} disabled={saving} checked={memberDraft.some(member=>member.hostId===reference.hostId&&member.agentId===reference.id)} toggle={()=>setMemberDraft(previous=>previous.some(member=>member.hostId===reference.hostId&&member.agentId===reference.id)?previous.filter(member=>member.hostId!==reference.hostId||member.agentId!==reference.id):[...previous,{hostId:reference.hostId,agentId:reference.id}])}/>)}</ScrollView></View>;
+}
+
 /** Label and close share one hover surface without merging their click targets. */
 export function SidebarTabSurface({ selected, disabled, view, children, onLayout, limited = false }: { selected: boolean; disabled: boolean; view: PluginSidebarViewProps; children: ReactNode; onLayout?: ViewProps['onLayout']; limited?: boolean }) {
   const [hovered, setHovered] = useState(false);
@@ -73,19 +86,6 @@ export function SidebarTabsView({ view, children }: {view:PluginSidebarViewProps
   const select=(id:string)=>{if(local)local.setActiveTab(id);else void save({...state,activeId:id})};
   const active=state.enabled?state.tabs.find(tab=>tab.id===state.activeId&&tab.open):undefined;
   useEffect(()=>{tabScroll.current?.scrollTo({x:Math.max(0,(tabPositions.current[active?.id || 'all'] || 0)-24),animated:false})},[active?.id,state.enabled,state.tabs.length]);
-  const memberQueryRef = useRef<{ active: boolean; search: string; query: { where(agent: { title: string | null }): boolean; orderBy?: 'title' } } | null>(null);
-  const memberDialogOpen = dialog === 'members';
-  if (!memberQueryRef.current || memberQueryRef.current.active !== memberDialogOpen || memberQueryRef.current.search !== memberSearch) {
-    const q = memberSearch.trim().toLocaleLowerCase();
-    memberQueryRef.current = {
-      active: memberDialogOpen,
-      search: memberSearch,
-      query: memberDialogOpen
-        ? { where: agent => !q || (agent.title || 'Untitled conversation').toLocaleLowerCase().includes(q), orderBy: 'title' }
-        : { where: () => false },
-    };
-  }
-  const agents = useAgents(memberQueryRef.current.query);
   const c=view.theme.colors;
   async function save(next:SidebarTabs,revision?:string) {
     if(settings.status!=='ready'||pending.current)return false;
@@ -144,7 +144,7 @@ export function SidebarTabsView({ view, children }: {view:PluginSidebarViewProps
         {dialog==='members'?<>
           <Text style={{color:c.foregroundMuted,fontSize:12}}>{t('Choose existing conversations for this tab. They stay on their original servers.')}</Text>
           <TextInput accessibilityLabel="Search tab conversations" value={memberSearch} onChangeText={setMemberSearch} placeholder={t('Search conversations…')} placeholderTextColor={c.foregroundMuted} style={{color:c.foreground,minHeight:40,padding:8,backgroundColor:c.surface1,borderRadius:5}}/>
-          <View style={{maxHeight:300}}><ScrollView keyboardShouldPersistTaps="handled">{agents.map(reference=><MemberChoice key={reference.key} reference={reference} view={view} disabled={saving} checked={memberDraft.some(member=>member.hostId===reference.hostId&&member.agentId===reference.id)} toggle={()=>setMemberDraft(previous=>previous.some(member=>member.hostId===reference.hostId&&member.agentId===reference.id)?previous.filter(member=>member.hostId!==reference.hostId||member.agentId!==reference.id):[...previous,{hostId:reference.hostId,agentId:reference.id}])}/>)}</ScrollView></View>
+          <TabMemberList memberSearch={memberSearch} memberDraft={memberDraft} setMemberDraft={setMemberDraft} saving={saving} view={view} />
         </>:<TextInput autoFocus accessibilityLabel="Tab name" value={draft} onChangeText={value=>{setDraft(value);setError(null)}} maxLength={40} editable={!saving} placeholder={t('Tab name…')} placeholderTextColor={c.foregroundMuted} onSubmitEditing={()=>{if(draft.trim())void submit()}} style={{color:c.foreground,minHeight:40,padding:8,backgroundColor:c.surface1,borderRadius:5}}/>}
         {error&&<Text accessibilityRole="alert" style={{color:c.statusDanger,fontSize:12}}>{error}</Text>}
         <View style={{flexDirection:'row',justifyContent:'flex-end',gap:8}}>
