@@ -16,17 +16,26 @@ export function ConversationDragProvider({ children, move }: { children: ReactNo
   const current = useRef<DragConversation | null>(null);
   // The one drop marker currently shown; lighting another switches it off.
   const lit = useRef<(() => void) | null>(null);
+  const moveRef = useRef(move); moveRef.current = move;
   const motion = useRef<ReturnType<typeof createLayoutMotion> | null>(null);
   if (!motion.current) motion.current = createLayoutMotion();
   useEffect(() => () => motion.current?.cancel(), []);
-  const animatedMove = async (source: DragConversation, destination: ConversationDestination) => {
-    const before = motion.current!.capture();
-    const saved = await move(source, destination);
-    if (saved) motion.current!.finish(before, conversationMotionKey(source.hostId, source.agentId));
-    else motion.current!.cancel();
-    return saved;
-  };
-  return <DragContext.Provider value={{ current, lit, move: animatedMove, motion: motion.current }}>{children}</DragContext.Provider>;
+  const contextValue = useRef<{ current: { current: DragConversation | null }; lit: { current: (() => void) | null }; move(source: DragConversation, destination: ConversationDestination): Promise<boolean>; motion?: ReturnType<typeof createLayoutMotion> } | null>(null);
+  if (!contextValue.current) {
+    contextValue.current = {
+      current,
+      lit,
+      motion: motion.current,
+      move: async (source: DragConversation, destination: ConversationDestination) => {
+        const before = motion.current!.capture();
+        const saved = await moveRef.current(source, destination);
+        if (saved) motion.current!.finish(before, conversationMotionKey(source.hostId, source.agentId));
+        else motion.current!.cancel();
+        return saved;
+      },
+    };
+  }
+  return <DragContext.Provider value={contextValue.current}>{children}</DragContext.Provider>;
 }
 export function DragConversationRow({ source, children }: { source: DragConversation; children: ReactNode }) {
   const context = useContext(DragContext);

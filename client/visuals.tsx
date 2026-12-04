@@ -39,9 +39,40 @@ export function Glyph({ name, color, size = 14 }: { name: string; color: string;
   if (!(name in paths)) return <Icon name={name} size={size} color={color} />;
   return <View style={{ width: size, height: size, flexShrink: 0 }}><Icon size={size} color={color} icon={{ svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[name as keyof typeof paths]}"/></svg>` }} /></View>;
 }
+let reducedMotionCached: boolean | null = null;
+const reducedMotionListeners = new Set<(reduce: boolean) => void>();
+let reducedMotionSub: { remove?(): void } | null = null;
+function subscribeReduceMotion(listener: (reduce: boolean) => void): () => void {
+  reducedMotionListeners.add(listener);
+  if (reducedMotionCached !== null) {
+    listener(reducedMotionCached);
+  } else {
+    if (!reducedMotionSub && AccessibilityInfo?.addEventListener) {
+      reducedMotionSub = AccessibilityInfo.addEventListener('reduceMotionChanged', value => {
+        reducedMotionCached = value;
+        for (const fn of reducedMotionListeners) fn(value);
+      });
+    }
+    void AccessibilityInfo?.isReduceMotionEnabled?.().then(value => {
+      reducedMotionCached = value;
+      for (const fn of reducedMotionListeners) fn(value);
+    });
+  }
+  return () => {
+    reducedMotionListeners.delete(listener);
+    if (reducedMotionListeners.size === 0 && reducedMotionSub) {
+      reducedMotionSub.remove?.();
+      reducedMotionSub = null;
+      reducedMotionCached = null;
+    }
+  };
+}
 export function useMotion(target: number) {
   const value = useRef(new Animated.Value(target)).current;
+  const current = useRef(target);
   useEffect(() => {
+    if (current.current === target) return;
+    current.current = target;
     let active = true;
     let animation: ReturnType<typeof Animated.timing> | undefined;
     const run = (reduce: boolean) => {
@@ -51,9 +82,8 @@ export function useMotion(target: number) {
       animation = Animated.timing(value, { toValue: target, duration: 120, easing: Easing.out(Easing.cubic), useNativeDriver: false });
       animation.start();
     };
-    void AccessibilityInfo.isReduceMotionEnabled().then(run);
-    const subscription = AccessibilityInfo.addEventListener('reduceMotionChanged', run);
-    return () => { active = false; animation?.stop(); subscription.remove(); };
+    const unsubscribe = subscribeReduceMotion(run);
+    return () => { active = false; animation?.stop(); unsubscribe(); };
   }, [value, target]);
   return value;
 }

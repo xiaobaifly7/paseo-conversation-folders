@@ -47,27 +47,36 @@ function CurrentBranch({ branch, expanded, toggleOpen, references, group, hostId
 
 /** Select connected sources; only sidebar assignments are saved. */
 export function FolderAdd({ hostId, group, view }: { hostId: string; group: Group; view: PluginSidebarViewProps }) {
-  const { addConversations, revision, pickerTree = [] } = useConversationView();
+  const { addConversations, revision } = useConversationView();
+  const [open, setOpen] = useState(false);
+  const openedRevision = useRef(revision);
+  const c = view.theme.colors;
+  const [plusHovered, setPlusHovered] = useState(false);
+  const plusHighlight = useMotion(plusHovered ? 1 : 0);
+  return <>
+    <FeedbackPressable theme={view.theme} hoverBackground="transparent" onHoverIn={() => setPlusHovered(true)} onHoverOut={() => setPlusHovered(false)} onFocus={() => setPlusHovered(true)} onBlur={() => setPlusHovered(false)} accessibilityRole="button" accessibilityLabel={`Add conversations to ${group.name}`} disabled={!addConversations} onPress={() => { openedRevision.current = revision; setOpen(true); }} style={{ width: view.layout.compact ? 44 : 32, minHeight: view.layout.compact ? 44 : 36, alignItems: 'center', justifyContent: 'center', position: 'relative' }}><Animated.View pointerEvents="none" style={{position:'absolute',width:24,height:24,borderRadius:5,backgroundColor:c.surface2,opacity:plusHighlight}} /><Glyph name="plus" color={c.foregroundMuted} /></FeedbackPressable>
+    {open && <FolderAddDialog hostId={hostId} group={group} view={view} openedRevision={openedRevision.current} onClose={() => setOpen(false)} />}
+  </>;
+}
+
+function FolderAddDialog({ hostId, group, view, openedRevision, onClose }: { hostId: string; group: Group; view: PluginSidebarViewProps; openedRevision?: string; onClose(): void }) {
+  const { addConversations, pickerTree: providedPickerTree, getPickerTree } = useConversationView();
+  const pickerTree = providedPickerTree ?? getPickerTree?.() ?? [];
   const hosts = useHosts();
   const workspaces = useWorkspaces({ groupBy: workspace => ({ key: workspace.ref.key, title: workspace.title || workspace.name || workspace.projectDisplayName }) });
   const buckets = useAgents({ groupBy: agent => agent.workspace.key });
   const [pickerView, setPickerView] = useState<'current' | 'original'>('current');
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
-  const [open, setOpen] = useState(false);
-  const [sourceHost, setSourceHost] = useState<string | null>(null);
+  const [sourceHost, setSourceHost] = useState<string | null>(() => hosts.length === 1 ? hosts[0].serverId : null);
   const [workspaceKey, setWorkspaceKey] = useState<string | null>(null);
   const [selected, setSelected] = useState<AgentRef[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const pending = useRef(false), openedRevision = useRef(revision);
-  const close = () => { if (!pending.current) setOpen(false); };
+  const pending = useRef(false);
+  const close = () => { if (!pending.current) onClose(); };
   const c = view.theme.colors;
-  const [plusHovered, setPlusHovered] = useState(false);
-  const plusHighlight = useMotion(plusHovered ? 1 : 0);
   const button = (label: string, action: () => void, disabled = busy) => <FeedbackPressable theme={view.theme} accessibilityRole="button" accessibilityLabel={label} disabled={disabled} onPress={action} style={{ minHeight: 40, paddingHorizontal: 8, justifyContent: 'center', backgroundColor: c.surface1, borderRadius: 5 }}><Text style={{ color: c.foreground, fontSize: 12 }}>{label === 'Cancel adding conversations' ? t('Cancel') : label === 'Add selected conversations' ? selected.length ? t('Add {0} conversations', selected.length) : t('Add conversations') : label === 'Adding conversations…' ? t('Adding conversations…') : label}</Text></FeedbackPressable>;
-  return <>
-    <FeedbackPressable theme={view.theme} hoverBackground="transparent" onHoverIn={() => setPlusHovered(true)} onHoverOut={() => setPlusHovered(false)} onFocus={() => setPlusHovered(true)} onBlur={() => setPlusHovered(false)} accessibilityRole="button" accessibilityLabel={`Add conversations to ${group.name}`} disabled={!addConversations} onPress={() => { openedRevision.current = revision; setSelected([]); setPickerView('current'); setExpanded(new Set()); setSourceHost(hosts.length===1?hosts[0].serverId:null); setWorkspaceKey(null); setError(null); setOpen(true); }} style={{ width: view.layout.compact ? 44 : 32, minHeight: view.layout.compact ? 44 : 36, alignItems: 'center', justifyContent: 'center', position: 'relative' }}><Animated.View pointerEvents="none" style={{position:'absolute',width:24,height:24,borderRadius:5,backgroundColor:c.surface2,opacity:plusHighlight}} /><Glyph name="plus" color={c.foregroundMuted} /></FeedbackPressable>
-    <ActionDialog open={open} title={t('Add conversations')} busy={busy} close={close} view={view}>
+  return <ActionDialog open title={t('Add conversations')} busy={busy} close={close} view={view}>
       <Text style={{color:c.foregroundMuted,fontSize:12}}>{t('Choose conversations for “{0}”.', group.name)}</Text>
       <View accessibilityRole="tablist" style={{flexDirection:'row',padding:3,gap:3,borderRadius:6,backgroundColor:c.surface1}}>
         {([['current',t('Current layout')],['original',t('Original sources')]] as const).map(([value,label])=><FeedbackPressable key={value} theme={view.theme} accessibilityRole="tab" accessibilityLabel={label} aria-selected={pickerView===value} accessibilityState={{selected:pickerView===value,disabled:busy}} disabled={busy} onPress={()=>setPickerView(value)} style={{flex:1,minHeight:36,alignItems:'center',justifyContent:'center',borderRadius:4,backgroundColor:pickerView===value?c.surface2:undefined}}><Text style={{color:pickerView===value?c.foreground:c.foregroundMuted,fontSize:12}}>{label}</Text></FeedbackPressable>)}
@@ -112,9 +121,8 @@ export function FolderAdd({ hostId, group, view }: { hostId: string; group: Grou
         {button(busy ? 'Adding conversations…' : 'Add selected conversations', () => {
           if (pending.current || !selected.length || !addConversations) return;
           pending.current = true; setBusy(true); setError(null);
-          void addConversations(selected, { hostId, groupId: group.id }, openedRevision.current).then(saved => { if (saved) setOpen(false); else setError('Could not save. The folder may have changed; close and reopen this picker, then retry.'); }).catch(() => setError('Could not add conversations. Check the server connection and retry.')).finally(() => { pending.current = false; setBusy(false); });
+          void addConversations(selected, { hostId, groupId: group.id }, openedRevision).then(saved => { if (saved) onClose(); else setError('Could not save. The folder may have changed; close and reopen this picker, then retry.'); }).catch(() => setError('Could not add conversations. Check the server connection and retry.')).finally(() => { pending.current = false; setBusy(false); });
         }, busy || !selected.length)}
       </View>
-    </ActionDialog>
-  </>;
+    </ActionDialog>;
 }

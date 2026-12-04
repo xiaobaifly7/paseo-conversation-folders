@@ -4,6 +4,7 @@ import type { PluginSidebarViewProps } from '@getpaseo/plugin/client';
 
 /** Keep the editor inside the sidebar's owning view on desktop and compact drawers. */
 export function ActionDialog({ open, title, close, busy, view, children }: {open:boolean;title:string;close():void;busy:boolean;view:PluginSidebarViewProps;children:ReactNode}) {
+  if (!open) return null;
   const c=view.theme.colors;
   return <Modal transparent visible={open} animationType="fade" onRequestClose={()=>{if(!busy)close()}}>
     <View style={{flex:1,justifyContent:'center',alignItems:'center',padding:16,backgroundColor:'rgba(0,0,0,0.35)'}} {...{onKeyDown:(event:{key:string;stopPropagation():void})=>{if(event.key==='Escape'){event.stopPropagation();if(!busy)close()}}}}>

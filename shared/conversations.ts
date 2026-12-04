@@ -22,23 +22,31 @@ export function matchesConversation(agent: ConversationSnapshot, options: Conver
   return true;
 }
 const isRunning = (agent: ConversationSnapshot) => agent.status === 'running' || agent.status === 'initializing';
+const titleCollator = typeof Intl !== 'undefined' && Intl.Collator ? new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' }) : null;
+const cmpText = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 export function conversationOrder(options: ConversationOptions, order: readonly string[] = [], ownerHost?: string) {
-  const ranks = new Map(order.map((id, index) => [id, index]));
+  const ranks = options.sortBy === 'manual' ? new Map(order.map((id, index) => [id, index])) : null;
+  const desc = options.sortDirection === 'desc';
   return (a: ConversationSnapshot, b: ConversationSnapshot): number => {
     if (options.sortBy === 'manual') {
-      const rankA = ranks.get(ownerHost ? (ownerHost === a.hostId ? a.id : `host-agent:${JSON.stringify([a.hostId, a.id])}`) : a.id) ?? Number.MAX_SAFE_INTEGER, rankB = ranks.get(ownerHost ? (ownerHost === b.hostId ? b.id : `host-agent:${JSON.stringify([b.hostId, b.id])}`) : b.id) ?? Number.MAX_SAFE_INTEGER;
+      const rankA = ranks!.get(ownerHost ? (ownerHost === a.hostId ? a.id : `host-agent:${JSON.stringify([a.hostId, a.id])}`) : a.id) ?? Number.MAX_SAFE_INTEGER, rankB = ranks!.get(ownerHost ? (ownerHost === b.hostId ? b.id : `host-agent:${JSON.stringify([b.hostId, b.id])}`) : b.id) ?? Number.MAX_SAFE_INTEGER;
       if (rankA !== rankB) return rankA - rankB;
-      return a.id.localeCompare(b.id);
+      return cmpText(a.id, b.id);
     }
     if (options.sortBy === 'activity') {
       // A running conversation's last activity moves on every message, so several running ones would keep swapping.
       // Running ones count as the newest activity and keep their creation order among themselves.
       const runningA = isRunning(a), runningB = isRunning(b);
-      if (runningA !== runningB) return (runningA ? -1 : 1) * (options.sortDirection === 'desc' ? 1 : -1);
-      if (runningA) { const created = (a.createdAt || '').localeCompare(b.createdAt || ''); return (options.sortDirection === 'desc' ? -created : created) || a.id.localeCompare(b.id); }
+      if (runningA !== runningB) return (runningA ? -1 : 1) * (desc ? 1 : -1);
+      if (runningA) { const created = cmpText(a.createdAt || '', b.createdAt || ''); return (desc ? -created : created) || cmpText(a.id, b.id); }
     }
-    const field = options.sortBy === 'title' ? 'title' : options.sortBy === 'created' ? 'createdAt' : 'lastActivityAt';
-    const compared = (a[field] || '').localeCompare(b[field] || '', undefined, { numeric: true, sensitivity: 'base' });
-    return (options.sortDirection === 'desc' ? -compared : compared) || a.id.localeCompare(b.id);
+    if (options.sortBy === 'title') {
+      const aTitle = a.title || '', bTitle = b.title || '';
+      const compared = titleCollator ? titleCollator.compare(aTitle, bTitle) : aTitle.localeCompare(bTitle, undefined, { numeric: true, sensitivity: 'base' });
+      return (desc ? -compared : compared) || cmpText(a.id, b.id);
+    }
+    const field = options.sortBy === 'created' ? 'createdAt' : 'lastActivityAt';
+    const compared = cmpText(a[field] || '', b[field] || '');
+    return (desc ? -compared : compared) || cmpText(a.id, b.id);
   };
 }

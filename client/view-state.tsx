@@ -40,25 +40,34 @@ export function ViewStateProvider({ children }: { children: ReactNode }) {
     return () => clearTimeout(timer);
   }, [state]);
   const current = state ?? (settings.status === 'ready' ? settings.values : empty);
-  const update = (change: (value: State) => State) => { dirty.current = true; setState(value => change(value ?? current)); };
-  const api: ViewApi = {
-    isOpen: (key, fallback) => current.open[key] ?? fallback,
-    setOpen: (key, open) => update(value => ({ ...value, open: { ...value.open, [key]: open } })),
-    register,
-    showAll: key => current.showAll.includes(key),
-    setShowAll: (key, show) => update(value => ({ ...value, showAll: show ? [...new Set([...value.showAll, key])] : value.showAll.filter(item => item !== key) })),
-    activeTab: current.activeTab,
-    setActiveTab: id => update(value => ({ ...value, activeTab: id })),
-    titleLines: current.titleLines,
-    setTitleLines: lines => update(value => ({ ...value, titleLines: lines })),
-    collapsed,
-    toggleCollapseAll: (extra = []) => {
-      if (collapsed) update(value => ({ ...value, open: { ...beforeCollapse.current } }));
-      else { beforeCollapse.current = { ...current.open }; update(value => ({ ...value, open: { ...value.open, ...Object.fromEntries([...branches.current.keys(), ...extra].map(key => [key, false])) } })); }
-      setCollapsed(!collapsed);
-    },
-  };
-  return <Context.Provider value={api}>{children}</Context.Provider>;
+  const currentRef = useRef(current); currentRef.current = current;
+  const collapsedRef = useRef(collapsed); collapsedRef.current = collapsed;
+  const update = (change: (value: State) => State) => { dirty.current = true; setState(value => change(value ?? currentRef.current)); };
+  const apiCache = useRef<{ current: State; collapsed: boolean; api: ViewApi } | null>(null);
+  if (!apiCache.current || apiCache.current.current !== current || apiCache.current.collapsed !== collapsed) {
+    apiCache.current = {
+      current,
+      collapsed,
+      api: {
+        isOpen: (key, fallback) => current.open[key] ?? fallback,
+        setOpen: (key, open) => update(value => ({ ...value, open: { ...value.open, [key]: open } })),
+        register,
+        showAll: key => current.showAll.includes(key),
+        setShowAll: (key, show) => update(value => ({ ...value, showAll: show ? [...new Set([...value.showAll, key])] : value.showAll.filter(item => item !== key) })),
+        activeTab: current.activeTab,
+        setActiveTab: id => update(value => ({ ...value, activeTab: id })),
+        titleLines: current.titleLines,
+        setTitleLines: lines => update(value => ({ ...value, titleLines: lines })),
+        collapsed,
+        toggleCollapseAll: (extra = []) => {
+          if (collapsedRef.current) update(value => ({ ...value, open: { ...beforeCollapse.current } }));
+          else { beforeCollapse.current = { ...currentRef.current.open }; update(value => ({ ...value, open: { ...value.open, ...Object.fromEntries([...branches.current.keys(), ...extra].map(key => [key, false])) } })); }
+          setCollapsed(!collapsedRef.current);
+        },
+      },
+    };
+  }
+  return <Context.Provider value={apiCache.current.api}>{children}</Context.Provider>;
 }
 
 /** Open state of one tree branch on this device; branches register so "collapse all" can reach them. */
