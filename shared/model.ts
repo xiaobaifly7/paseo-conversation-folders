@@ -48,6 +48,14 @@ export function memberRef(ownerHost: string, value: string): { hostId: string; a
 export function containsMember(ids: readonly string[], ownerHost: string, hostId: string, agentId: string): boolean {
   return ids.some(value => { const member = memberRef(ownerHost, value); return member.hostId === hostId && member.agentId === agentId; });
 }
+export function memberKeySet(ids: readonly string[], ownerHost: string): Set<string> {
+  const keys = new Set<string>();
+  for (const value of ids) {
+    const member = memberRef(ownerHost, value);
+    keys.add(`${member.hostId}:${member.agentId}`);
+  }
+  return keys;
+}
 
 /** One installation stores cross-host organization overrides, without touching agents. */
 export function applyAssignments(state: Organization, folderHostId: string, assignments: readonly FolderAssignment[]): Organization {
@@ -90,10 +98,44 @@ export function relocateGroup(state: Organization, sourceId: string, destination
 
 /** Expand native project members for display; keep the saved organization unchanged. */
 export function withProjectMembers(state: Organization, hostId: string, projects: readonly { key: string; workspaceKeys: readonly string[] }[], agents: readonly { hostId: string; id: string; workspace?: { key: string } }[], assignments: readonly FolderAssignment[]): Organization {
+  if (!state.groups.some(group => group.projectKey)) return state;
+  const projectWorkspaces = new Map(projects.map(project => [project.key, new Set(project.workspaceKeys)]));
+  const assignedTo = new Map<string, Set<string>>();
+  for (const assignment of assignments) {
+    if (assignment.groupId === null) continue;
+    const key = `${assignment.hostId}:${assignment.agentId}`;
+    let targets = assignedTo.get(key);
+    if (!targets) { targets = new Set(); assignedTo.set(key, targets); }
+    targets.add(`${assignment.folderHostId}:${assignment.groupId}`);
+  }
+  const explicitOwners = new Map<string, Set<string>>();
+  for (const group of state.groups) {
+    for (const id of group.agentIds) {
+      const ref = memberRef(hostId, id);
+      const key = `${ref.hostId}:${ref.agentId}`;
+      let owners = explicitOwners.get(key);
+      if (!owners) { owners = new Set(); explicitOwners.set(key, owners); }
+      owners.add(group.id);
+    }
+  }
+  const hostAgents = agents.filter(agent => agent.hostId === hostId && agent.workspace);
   return { ...state, groups: state.groups.map(group => {
     if (!group.projectKey) return group;
-    const keys = projects.find(project => project.key === group.projectKey)?.workspaceKeys ?? [];
-    const native = agents.filter(agent => agent.hostId === hostId && agent.workspace && keys.includes(agent.workspace.key) && !assignments.some(assignment => assignment.hostId === agent.hostId && assignment.agentId === agent.id && (assignment.folderHostId !== hostId || assignment.groupId !== group.id) && assignment.groupId !== null) && !state.groups.some(other => other.id !== group.id && containsMember(other.agentIds, hostId, agent.hostId, agent.id))).map(agent => memberId(hostId, agent.hostId, agent.id));
-    return { ...group, agentIds: [...new Set([...group.agentIds, ...native])] };
+    const keys = projectWorkspaces.get(group.projectKey);
+    if (!keys || keys.size === 0) return group;
+    const selfTarget = `${hostId}:${group.id}`;
+    const seen = new Set(group.agentIds);
+    const merged = [...group.agentIds];
+    for (const agent of hostAgents) {
+      if (!keys.has(agent.workspace!.key)) continue;
+      const agentKey = `${agent.hostId}:${agent.id}`;
+      const targets = assignedTo.get(agentKey);
+      if (targets && (targets.size > 1 || !targets.has(selfTarget))) continue;
+      const owners = explicitOwners.get(agentKey);
+      if (owners && (owners.size > 1 || !owners.has(group.id))) continue;
+      const id = memberId(hostId, agent.hostId, agent.id);
+      if (!seen.has(id)) { seen.add(id); merged.push(id); }
+    }
+    return { ...group, agentIds: merged };
   }) };
 }

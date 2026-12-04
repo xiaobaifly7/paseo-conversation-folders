@@ -28,7 +28,18 @@ const Context = createContext<{
 export function FolderDragProvider({ children, groups, move }: { children: ReactNode; groups(hostId: string): Group[]; move(source: DragFolder, destination: FolderDestination): Promise<boolean> }) {
   const current = useRef<DragFolder | null>(null);
   const lit = useRef<(() => void) | null>(null);
-  return <Context.Provider value={{ current, lit, groups, move }}>{children}</Context.Provider>;
+  const groupsRef = useRef(groups); groupsRef.current = groups;
+  const moveRef = useRef(move); moveRef.current = move;
+  const contextValue = useRef<{ current: { current: DragFolder | null }; lit: { current: (() => void) | null }; groups(hostId: string): Group[]; move(source: DragFolder, destination: FolderDestination): Promise<boolean> } | null>(null);
+  if (!contextValue.current) {
+    contextValue.current = {
+      current,
+      lit,
+      groups: hostId => groupsRef.current(hostId),
+      move: (source, destination) => moveRef.current(source, destination),
+    };
+  }
+  return <Context.Provider value={contextValue.current}>{children}</Context.Provider>;
 }
 export function DragFolderRow({ source, children, disabled = false }: { source: DragFolder; children: ReactNode; disabled?: boolean }) {
   const context = useContext(Context), ref = useRef<View>(null), touch = useTouchDrag();

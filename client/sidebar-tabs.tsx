@@ -73,7 +73,19 @@ export function SidebarTabsView({ view, children }: {view:PluginSidebarViewProps
   const select=(id:string)=>{if(local)local.setActiveTab(id);else void save({...state,activeId:id})};
   const active=state.enabled?state.tabs.find(tab=>tab.id===state.activeId&&tab.open):undefined;
   useEffect(()=>{tabScroll.current?.scrollTo({x:Math.max(0,(tabPositions.current[active?.id || 'all'] || 0)-24),animated:false})},[active?.id,state.enabled,state.tabs.length]);
-  const agents=useAgents({where:agent=>!memberSearch.trim()||(agent.title||'Untitled conversation').toLocaleLowerCase().includes(memberSearch.trim().toLocaleLowerCase()),orderBy:'title'});
+  const memberQueryRef = useRef<{ active: boolean; search: string; query: { where(agent: { title: string | null }): boolean; orderBy?: 'title' } } | null>(null);
+  const memberDialogOpen = dialog === 'members';
+  if (!memberQueryRef.current || memberQueryRef.current.active !== memberDialogOpen || memberQueryRef.current.search !== memberSearch) {
+    const q = memberSearch.trim().toLocaleLowerCase();
+    memberQueryRef.current = {
+      active: memberDialogOpen,
+      search: memberSearch,
+      query: memberDialogOpen
+        ? { where: agent => !q || (agent.title || 'Untitled conversation').toLocaleLowerCase().includes(q), orderBy: 'title' }
+        : { where: () => false },
+    };
+  }
+  const agents = useAgents(memberQueryRef.current.query);
   const c=view.theme.colors;
   async function save(next:SidebarTabs,revision?:string) {
     if(settings.status!=='ready'||pending.current)return false;
@@ -124,7 +136,7 @@ export function SidebarTabsView({ view, children }: {view:PluginSidebarViewProps
     <DropdownMenu anchor={menuAnchor} items={menu} view={view} close={()=>setMenuAnchor(null)} busy={saving} error={error}/>
     {error&&!dialog&&<Text accessibilityRole="alert" style={{color:c.statusDanger,fontSize:11,padding:8}}>{error}</Text>}
     {settings.status==='ready'&&(!active||ownerHost)?children(active?{tab:active,revision:settings.revision,saving,error,saveOrganization:(values,revision,hosts)=>saveTab({organization:values,...(hosts?{hosts}:{})},revision),saveHosts:(values,revision)=>saveTab({hosts:values.hosts},revision),openMembers}:undefined,{enabled:state.enabled,saving,items:menu}):<Text style={{color:c.foregroundMuted,padding:12}}>{settings.status==='error'||settings.status==='invalid'?settings.error:hostError||t('Loading…')}</Text>}
-    <Modal transparent visible={dialog!==null} animationType="fade" onRequestClose={resetDialog}>
+    {dialog !== null && <Modal transparent visible animationType="fade" onRequestClose={resetDialog}>
       <View style={{flex:1,justifyContent:'center',alignItems:'center',padding:16,backgroundColor:'rgba(0,0,0,0.35)'}} {...{onKeyDown:(event:{key:string;stopPropagation():void})=>{if(event.key==='Escape'){event.stopPropagation();resetDialog()}}}}>
       <View role="dialog" accessibilityLabel="Tab editor" accessibilityViewIsModal style={{width:'100%',maxWidth:420,maxHeight:'90%',borderRadius:10,backgroundColor:c.surface0,borderWidth:1,borderColor:c.border,padding:16}}>
       <Text style={{color:c.foreground,fontSize:15,fontWeight:'600',marginBottom:16}}>{dialog==='members'?t('Choose conversations'):dialog==='rename'?t('Rename tab'):t('New tab')}</Text>
@@ -140,7 +152,7 @@ export function SidebarTabsView({ view, children }: {view:PluginSidebarViewProps
           <FeedbackPressable theme={view.theme} disabled={saving||(dialog!=='members'&&!draft.trim())} accessibilityLabel="Save tab" accessibilityState={{busy:saving}} onPress={()=>{void submit()}} style={{padding:10,backgroundColor:c.surface2,borderRadius:5}}><Text style={{color:c.foreground}}>{saving?t('Saving…'):dialog==='new'?t('Create'):t('Save')}</Text></FeedbackPressable>
         </View>
       </ScrollView></View></View>
-    </Modal>
+    </Modal>}
   </View>;
   async function submit(){
     if(dialog==='members'&&active&&ownerHost){if(await save(updateSidebarTab(state,active.id,selectTabMembers(active,memberDraft,ownerHost)),dialogRevision))setDialog(null);}

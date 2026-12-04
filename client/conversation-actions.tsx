@@ -14,13 +14,14 @@ import { usePins } from './pins';
 
 type Dialog = 'rename-agent' | 'rename' | 'labels' | 'archive-agent' | 'archive-workspace' | 'delete-agent';
 /** Actions stay attached to the conversation's source host, including mixed-host folders. */
-export function ConversationActions({ reference, view, children }: { reference: AgentRef; view: PluginSidebarViewProps; children(openMenu: () => void): ReactNode }) {
+export function ConversationActions({ reference, view, ownerHost: providedOwnerHost, children }: { reference: AgentRef; view: PluginSidebarViewProps; ownerHost?: string | null; children(openMenu: () => void): ReactNode }) {
   const paseo = usePaseo();
   const removeConversation = useRpc(deleteConversation);
   const renameAgent = useRpc(renameConversation);
   const readHost = useRpc(hostContext);
-  const [ownerHost, setOwnerHost] = useState<string | null>(null);
-  useEffect(() => { let active = true; void readHost({}).then(value => { if(active) setOwnerHost(value.hostId); }).catch(() => {}); return () => { active = false; }; }, [readHost]);
+  const [fetchedOwnerHost, setFetchedOwnerHost] = useState<string | null>(null);
+  useEffect(() => { if (providedOwnerHost !== undefined) return; let active = true; void readHost({}).then(value => { if(active) setFetchedOwnerHost(value.hostId); }).catch(() => {}); return () => { active = false; }; }, [readHost, providedOwnerHost]);
+  const ownerHost = providedOwnerHost !== undefined ? providedOwnerHost : fetchedOwnerHost;
   const agent = useAgent(reference, a => ({ title: a.title, workspace: a.workspace, lastActivityAt:a.lastActivityAt }));
   const workspace = useWorkspace(agent?.workspace ?? {kind: 'workspace', key: `${reference.hostId}:missing`, hostId: reference.hostId, id: '__missing__'}, w => ({ name: w.name, title: w.title, directory: w.directory, branch: w.branch, pinned: !!w.pinnedAt, labels: w.labels }));
   const hosts = useHosts();
